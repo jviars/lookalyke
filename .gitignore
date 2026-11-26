@@ -1,0 +1,14 @@
+node_modules
+dist
+.DS_Store
+.env
+.env.*
+!.env.example
+*.log
+artifacts/
+.lookalyke
+.vite
+playwright-report
+test-results
+packages/server/test/conformance/.cache
+packages/server/test/conformance/.report

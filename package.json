@@ -1,0 +1,16 @@
+{
+  "name": "lookalyke-workspace",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.23.0",
+  "scripts": {
+    "dev": "pnpm --filter @lookalyke/dashboard dev",
+    "build": "pnpm --filter @lookalyke/dashboard build && pnpm --filter lookalyke build",
+    "release:pack": "pnpm build && pnpm --dir packages/server pack --pack-destination ../../artifacts",
+    "typecheck": "pnpm -r typecheck",
+    "test:e2e": "pnpm --filter @lookalyke/dashboard test:e2e"
+  },
+  "engines": {
+    "node": ">=22.14.0"
+  }
+}

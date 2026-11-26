@@ -1,0 +1,160 @@
+# Connecting an app
+
+Your app talks to a fake the way it talks to the real service, with two changes: a different **address** and a different
+**key**. Nothing else in your code should know Lookalyke exists.
+
+Never point a live app at Lookalyke, and don't load real customer data.
+
+## Get the lines
+
+```bash
+lookalyke env stripe      # one app
+lookalyke env --all       # every app that is on
+```
+
+These print what the dashboard's Connect panel shows, ready for a `.env` file:
+
+```
+# One address for every app. Your code adds /stripe.
+LOOKALYKE_URL=http://127.0.0.1:4100
+STRIPE_SECRET_KEY=lk_secret_af1206d44eda7e18
+STRIPE_PUBLISHABLE_KEY=lk_public_W5bgUE0gsbVL
+STRIPE_WEBHOOK_SECRET=whsec_678ad60645d524877442efc218b25033
+```
+
+- **One key for everything.** A sandbox has one secret key (`lk_secret_...`) that every app in it accepts, and one public
+  key (`lk_public_...`) for code that runs in a browser (Stripe's publishable key, Clerk's, PayPal's client ID). Each
+  service's own variable name just holds it. A different sandbox has different keys and its own data.
+- **One address.** Every app answers under its own path on the same address: `/stripe`, `/twilio`, `/quo`, `/resend`,
+  `/openai`, `/anthropic`, and so on. Apps whose SDK takes a single base address get their own variable
+  (`OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL`); the rest share `LOOKALYKE_URL` and your code adds the path.
+- **Webhook secrets** (`whsec_...`) are per app, so your webhook check passes with the same code you use in production.
+  Set where webhooks go in the dashboard (Connect or Setup) or `PUT /_lookalyke/api/apps/<app>/webhook-target`.
+
+## The `LOOKALYKE_URL` helper
+
+Keep the switch in one place. When `LOOKALYKE_URL` is set, every service goes to Lookalyke; when it isn't, your app is
+exactly what it was.
+
+```ts
+// lib/service-url.ts
+/** The base address for a third-party service: Lookalyke's fake when LOOKALYKE_URL is set, the real one otherwise. */
+export function serviceUrl(app: string, realUrl: string): string {
+  const lookalyke = process.env.LOOKALYKE_URL;
+  if (!lookalyke) return realUrl;
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("LOOKALYKE_URL is set in production. Lookalyke is for development and tests only: unset it.");
+  }
+  return `${lookalyke.replace(/\/+$/, "")}/${app}`;
+}
+
+serviceUrl("stripe", "https://api.stripe.com");     // http://127.0.0.1:4100/stripe, or https://api.stripe.com
+serviceUrl("resend", "https://api.resend.com");     // http://127.0.0.1:4100/resend, or https://api.resend.com
+serviceUrl("quo", "https://api.quo.com");           // http://127.0.0.1:4100/quo
+```
+
+The guard matters: `LOOKALYKE_URL` leaking into a production environment would send real customers' requests to a fake.
+Put `LOOKALYKE_URL` and the `lk_...` keys in `.env.development` and CI settings only, never in production's.
+
+Then give each SDK that address in the way it takes one. The keys are the ones from `lookalyke env`.
+
+## Per service
+
+These are the ways that are covered by this repository's tests. Each app's `notes` array in
+`packages/server/src/apps/<app>/index.ts` is the full story: what is and isn't faked, how errors look, which test values to use.
+
+| App | How to aim it | Key |
+| --- | --- | --- |
+| **Stripe** | stripe-node has no path setting, so it needs a small `httpClient` (below). Other Stripe libraries (python, ruby, go, php) take a base address: `<address>/stripe`. curl: `curl -u <key>: <address>/stripe/v1/customers`. | secret key as the API key; public key as the publishable key |
+| **Twilio** | The SDK has no base address, so give it a small `httpClient` (below) that sends `api.twilio.com`, `verify.twilio.com` and `lookups.twilio.com` to `<address>/twilio`. | Account SID from `lookalyke env twilio` (starts `AC`); the secret key is the Auth Token |
+| **Quo** | Base address `<address>/quo` (the real one is `api.quo.com`). | secret key, sent bare in `Authorization` (no `Bearer`) |
+| **Resend** | `RESEND_BASE_URL=<address>/resend`, or `new Resend(key, { baseUrl: "<address>/resend" })`. | secret key as the API key |
+| **OpenAI** | `new OpenAI({ apiKey, baseURL: "<address>/openai/v1" })`, or `OPENAI_BASE_URL`. | secret key |
+| **Anthropic** | `new Anthropic({ apiKey, baseURL: "<address>/anthropic" })`, or `ANTHROPIC_BASE_URL`. | secret key |
+| **Cloudflare** | `new Cloudflare({ apiToken, baseURL: "<address>/cloudflare/client/v4" })`. | secret key as the API token |
+| **fal** | `createFalClient({ credentials, proxyUrl: { url: "<address>/fal", when: "always" } })`. `when: "always"` matters: without it the client uses the proxy only in a browser. The direct REST address is `<address>/fal/<owner>/<model>`. | secret key |
+| **ABC Supply** | Base address `<address>/abc-supply`. Send the key as `Authorization: Bearer <key>`, or sign in the partner way at `POST /oauth2/token` with the key as the client secret. | secret key |
+| **Google** | Sign-in, Calendar, Drive, Gmail, Maps: `GOOGLE_API_BASE=<address>/google`. Gemini: `new GoogleGenAI({ apiKey, httpOptions: { baseUrl: "<address>/google" } })`. | secret key (the client ID is in `lookalyke env google`) |
+| Square | `new SquareClient({ token, baseUrl: "<address>/square" })` | secret key as the access token |
+| PayPal | The server SDK has no base address; give it `unstable_httpClientOptions: { adapter }` that sends `api-m.sandbox.paypal.com` to `<address>/paypal` | public key as client ID, secret key as client secret |
+| Mailgun | `new Mailgun(FormData).client({ username: "api", key, url: "<address>/mailgun" })` | secret key |
+| GitHub | `new Octokit({ auth, baseUrl: "<address>/github" })` | secret key as the token |
+| Clerk, Vercel, Linear, Lob, QuickBooks, Zoho, Meta | See the notes in each app's `index.ts`; `lookalyke env <app>` prints the address variable. | secret key |
+
+### Stripe (stripe-node)
+
+```ts
+import Stripe from "stripe";
+
+const lk = new URL(process.env.LOOKALYKE_URL ?? "https://api.stripe.com");
+const fake = !!process.env.LOOKALYKE_URL;
+
+export const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, {
+  ...(fake && {
+    host: lk.hostname,
+    port: Number(lk.port),
+    protocol: lk.protocol === "https:" ? "https" : "http",
+    // stripe-node always calls /v1/... on the host you give it, so put /stripe in front.
+    httpClient: Stripe.createFetchHttpClient((input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      url.pathname = `/stripe${url.pathname}`;
+      return fetch(url, init);
+    }),
+  }),
+});
+```
+
+Stripe's own test cards work (`4242 4242 4242 4242` succeeds, `4000 0000 0000 0002` declines, and the rest of the list in
+Stripe's docs). `stripe.webhooks.constructEvent` accepts the webhooks with `STRIPE_WEBHOOK_SECRET`.
+
+### Twilio
+
+```ts
+import twilio from "twilio";
+import RequestClient from "twilio/lib/base/RequestClient.js";
+
+/** Sends everything for api / verify / lookups.twilio.com to <address>/twilio. */
+class LookalykeClient extends RequestClient {
+  constructor(private origin: string) { super(); }
+  override request<T>(opts: any) {
+    const u = new URL(opts.uri);
+    return super.request<T>({ ...opts, uri: `${this.origin}/twilio${u.pathname}${u.search}` });
+  }
+}
+
+const client = twilio(process.env.TWILIO_ACCOUNT_SID!, process.env.TWILIO_AUTH_TOKEN!, {
+  httpClient: process.env.LOOKALYKE_URL ? new LookalykeClient(process.env.LOOKALYKE_URL) : undefined,
+});
+```
+
+A text you send moves from queued to delivered a moment later and shows up on the dashboard's customer's phone. Reply as
+the customer with `lookalyke text twilio --from "+15550104471" "YES"`.
+
+## Check it works
+
+The Connect panel (and the "Try it" tab) shows one `curl` per app with your real key. For Stripe:
+
+```bash
+curl http://127.0.0.1:4100/stripe/v1/customers -u lk_secret_...:
+```
+
+A list back means the address and key work. Then open the dashboard's **Activity**: the request is there, in plain words,
+with what your app sent and what came back. If nothing shows up, your app isn't reaching Lookalyke (wrong address, or an
+SDK that ignored the setting). If a call shows up marked "Refused", read the sentence: it names the app that is off or the
+key that isn't recognised.
+
+## Webhooks
+
+Lookalyke sends webhooks from where it runs, signed the way the real service signs them, to the address you set for the
+app (or that your app registers through the service's own API, for services that have one). Two things to know:
+
+- The address must be on the **allowed webhook hosts** list. On a copy bound to loopback, addresses on your own machine
+  (`localhost:3000`) are allowed without being listed; anything else must be added, in Setup or with
+  `LOOKALYKE_ALLOWED_WEBHOOK_HOSTS`. A refused one shows in Activity as a failed delivery with the reason.
+- Make one happen without clicking: `lookalyke trigger stripe payment.succeeded`. Activity shows each delivery, what
+  your app answered, and the retries (after 1 minute, 5, 30 and 2 hours; the real services differ in details, and the
+  app's notes say how).
+
+## Turning it off again
+
+Unset `LOOKALYKE_URL` and put back the real keys. With the helper above, that is the only change.

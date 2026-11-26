@@ -1,0 +1,186 @@
+/* ---------- Break things ---------- */
+.break {
+  padding-top: 21px;
+}
+.break .page__lede {
+  max-width: 610px;
+  margin-top: 9.3px;
+}
+
+.block {
+  max-width: 960px;
+  margin-top: 39.5px;
+}
+.block__title {
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+}
+.block__sub {
+  margin-top: 2px;
+  color: var(--text-3);
+  font-size: 13px;
+  line-height: 19px;
+}
+
+.svc-rows {
+  margin-top: 8.7px;
+}
+.svc-row {
+  display: grid;
+  grid-template-columns: 32px 284px auto 1fr;
+  align-items: center;
+  column-gap: 14px;
+  min-height: 65px;
+  border-top: 1px solid var(--line);
+}
+.svc-row__name {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+}
+.svc-row__addr {
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.behave__note {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-left: 4.3px;
+  min-width: 0;
+}
+.behave__text {
+  color: var(--text-3);
+  font-size: 13px;
+  line-height: 19px;
+}
+.behave__text.tone-red,
+.tone-red.behave__text {
+  color: var(--red);
+}
+.behave__text.tone-amber {
+  color: var(--amber);
+}
+.behave__param {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.behave__param button {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--text-3);
+}
+.behave__param button:hover {
+  color: var(--text);
+}
+.behave__param button.is-active {
+  background: var(--nav-active);
+  color: var(--text);
+}
+
+/* Stripe card payments */
+.card-controls {
+  margin-top: 12px;
+}
+.setting {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  min-height: 66.7px;
+}
+.setting:last-child {
+  min-height: 0;
+  padding: 14.3px 0 0;
+  align-items: flex-start;
+}
+.setting:last-child .setting__label,
+.setting:last-child .behave__text {
+  align-self: center;
+}
+.setting__label {
+  width: 253px;
+  flex: none;
+  font-size: 14px;
+  font-weight: 600;
+}
+.setting .behave__text {
+  margin-left: 14px;
+}
+
+/* Starting data */
+.seeds {
+  margin-top: 5.9px;
+}
+.seed {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  min-height: 70px;
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+}
+.seed__name {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+}
+.seed__blurb {
+  margin-top: 2.7px;
+  color: var(--text-3);
+  font-size: 13px;
+  line-height: 19px;
+}
+.seed__use {
+  font-size: 13px;
+}
+.seed--foot {
+  min-height: 75px;
+  border-bottom: 0;
+}
+.seed__save {
+  padding: 0 0 0 11px;
+  font-size: 13px;
+  color: var(--text);
+}
+.seed__save:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+@media (max-width: 1180px) {
+  .svc-row {
+    grid-template-columns: 32px 1fr;
+    row-gap: 10px;
+    padding: 12px 0;
+  }
+  .svc-row .seg,
+  .svc-row .behave__note {
+    grid-column: 2;
+  }
+  .svc-row .behave__note {
+    padding-left: 0;
+  }
+  .setting {
+    flex-wrap: wrap;
+    padding: 12px 0;
+    gap: 8px 0;
+  }
+}
+
+/* An app with parts (Google): the app's row, then one indented row per part that is on */
+.svc-group-rows { border-top: 1px solid var(--line); }
+.svc-group-rows > .svc-row { border-top: 0; }
+.svc-row--part { min-height: 56px; border-top: 1px solid var(--line-soft) !important; }
+.svc-row--part .svc-row__who { padding-left: 0; }
+.svc-row__tile { display: grid; place-items: center; width: 32px; height: 32px; color: var(--text-2); }
+.svc-row--part .svc-row__name { font-weight: 500; font-size: 13.5px; }
+.svc-row--part .seg { transform-origin: left center; }

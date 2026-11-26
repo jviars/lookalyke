@@ -1,0 +1,7 @@
+{
+  // Used only to write dist/index.d.ts. The DOM lib is here so `Response` (which many fakes return) is a global the
+  // declaration file can name; at runtime and in the main tsconfig it comes from Node.
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "lib": ["ES2023", "DOM"], "declaration": true, "noEmit": false, "emitDeclarationOnly": true },
+  "include": ["src"]
+}

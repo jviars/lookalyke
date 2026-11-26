@@ -1,0 +1,23 @@
+# Not needed to build the image, and some of it is large or private to your machine.
+.git
+.github
+artifacts
+.DS_Store
+**/node_modules
+**/dist
+**/.vite
+**/.lookalyke
+**/test-results
+**/playwright-report
+**/*.log
+.env
+.env.*
+
+# Not part of the build
+docs
+packages/dashboard/design
+packages/dashboard/tools
+packages/dashboard/tests
+**/test/conformance/.cache
+**/test/conformance/.report
+**/playwright-report

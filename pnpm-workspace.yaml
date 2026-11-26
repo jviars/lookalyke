@@ -1,0 +1,9 @@
+packages:
+  - "packages/*"
+
+# Packages whose install scripts may run. better-sqlite3 compiles its native module; esbuild fetches its binary.
+# protobufjs's script only prints a version notice, so it stays off.
+allowBuilds:
+  better-sqlite3: true
+  esbuild: true
+  protobufjs: false

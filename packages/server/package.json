@@ -1,0 +1,83 @@
+{
+  "name": "lookalyke",
+  "version": "0.1.0",
+  "description": "Stateful local API stand-ins for development and integration tests.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "files": [
+    "dist",
+    "API.md",
+    "THIRD_PARTY_NOTICES.md",
+    "README.md"
+  ],
+  "keywords": ["api", "emulator", "integration-testing", "mock-server", "webhooks"],
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@emulators/ai": "0.14.0",
+    "@emulators/clerk": "0.14.0",
+    "@emulators/core": "0.14.0",
+    "@emulators/github": "0.14.0",
+    "@emulators/google": "0.14.0",
+    "@emulators/linear": "0.14.0",
+    "@emulators/resend": "0.14.0",
+    "@emulators/vercel": "0.14.0",
+    "@hono/node-server": "^2.1.11",
+    "@simplewebauthn/server": "^14.1.0",
+    "@types/better-sqlite3": "^9.6.0",
+    "better-sqlite3": "^13.2.0",
+    "hono": "^4.13.22"
+  },
+  "devDependencies": {
+    "@anthropic-ai/sdk": "^1.14.0",
+    "@clerk/backend": "^3.33.0",
+    "@fal-ai/client": "^1.11.0",
+    "@google/genai": "^3.6.1",
+    "@linear/sdk": "^86.0.0",
+    "@lob/lob-typescript-sdk": "^1.4.2",
+    "@octokit/rest": "^22.0.1",
+    "@paypal/paypal-server-sdk": "^2.5.0",
+    "@types/node": "^26.6.10",
+    "@vercel/sdk": "^1.28.67",
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1",
+    "cloudflare": "^7.3.0",
+    "graphql": "17.1.0",
+    "mailgun.js": "^14.1.1",
+    "openai": "^7.64.0",
+    "resend": "^6.39.0",
+    "square": "^46.1.0",
+    "stripe": "^23.2.0",
+    "svix": "^2.11.1",
+    "tsdown": "^0.23.7",
+    "tsx": "^4.23.15",
+    "twilio": "^6.3.1",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.1",
+    "yaml": "^2.9.1"
+  },
+  "bin": {
+    "lookalyke": "./dist/cli.js"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "engines": {
+    "node": ">=22.14.0"
+  },
+  "scripts": {
+    "dev": "tsx watch src/cli.ts --memory --demo",
+    "start": "tsx src/cli.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && tsdown",
+    "conformance": "tsx test/conformance/run.ts",
+    "conformance:fetch": "tsx test/conformance/run.ts --fetch-only"
+  }
+}

@@ -1,0 +1,164 @@
+/*
+ * Lookalyke design tokens.
+ *
+ * Every value here was sampled from the handoff mockups (dark and light
+ * Activity screens, plus Stripe, Phone, Break things, Apps and Sign in).
+ * "Colors come from one set of theme variables" (handoff, section 3), so all
+ * components read these and nothing else. Do not hard-code colors in
+ * component CSS.
+ */
+
+@import "@fontsource-variable/instrument-sans/wght.css";
+@import "@fontsource/ibm-plex-mono/400.css";
+@import "@fontsource/ibm-plex-mono/500.css";
+
+:root {
+  --font-sans: "Instrument Sans Variable", "Instrument Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  /* Geometry */
+  --frame-gap: 8px; /* black/gray frame around the one rounded panel */
+  --panel-radius: 16px;
+  --sidebar-w: 236px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 14px;
+  --radius-pill: 999px;
+
+  /* Layered motion. Quiet: short, no bounce. */
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1); /* the canvas mockup's sidebar curve */
+  --t-fast: 120ms;
+  --t-med: 200ms;
+}
+
+/* ---------- Dark (default) ---------- */
+:root,
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --frame: #000000;
+  --sidebar: #191917;
+  --content: #111110;
+
+  --raised: #161614; /* inputs, buttons, cards */
+  --tile: #171715; /* logo tiles, code blocks, media */
+  --selected: #1d1c1a; /* selected rows, active tab chip */
+  --nav-active: #272623; /* active sidebar item */
+  --hover: #1a1a18;
+  --hover-strong: #222220; /* a highlighted menu row */
+  --avatar-bg: #2f4a3e;
+  --avatar-fg: #bfe8d3;
+
+  --line: #1c1b19; /* row hairlines */
+  --line-soft: #191817; /* column dividers */
+  --card-line: #21201e; /* card outlines */
+  --border: #272624; /* inputs, buttons, cards */
+  --border-strong: #3a3935; /* focus / selected outline */
+
+  --text: #edebe6;
+  --text-2: #c9c5bd;
+  --text-3: #9c978e;
+  --text-4: #6b675f; /* faint */
+  --focus: #a8a49b;
+  --placeholder: #757575; /* the browser default; the mockups use it as-is */
+
+  --red: #f07a63;
+  --red-bg: #2a1713;
+  --red-line: #5a2a20;
+  --amber: #e0a13a;
+  --amber-bg: #261d0e;
+  --green: #3fb27a;
+  --green-bg: #112219;
+
+  --chat-out: #237a52; /* sent bubbles, send button */
+  --chat-out-text: #f2fbf6;
+  --chat-in: #222120;
+
+  --toggle-off: #32312d;
+  --toggle-on: #3fb27a;
+  --knob: #ffffff;
+
+  --primary: #edebe6; /* primary button fill */
+  --primary-text: #191917;
+
+  --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.02);
+  --dot-grid: rgba(255, 255, 255, 0.05);
+
+  /* Avatar tints (initials avatars on the phone screen) */
+  --av-teal-bg: #17423f;
+  --av-teal-fg: #7fd8cb;
+  --av-amber-bg: #4a3812;
+  --av-amber-fg: #f0c872;
+  --av-slate-bg: #26303d;
+  --av-slate-fg: #9fb4d0;
+  --av-violet-bg: #352b57;
+  --av-violet-fg: #b9a6f0;
+  --av-rose-bg: #4a2430;
+  --av-rose-fg: #f0a6b8;
+}
+
+/* ---------- Light ---------- */
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --frame: #e8e5df;
+  --sidebar: #f3f1ec;
+  --content: #fbfaf8;
+
+  --raised: #ffffff;
+  --tile: #ffffff;
+  --selected: #ece9e3;
+  --nav-active: #e6e2da;
+  --hover: #f4f2ee;
+  --hover-strong: #ece9e3;
+  --avatar-bg: #b6ddc9;
+  --avatar-fg: #2f4a3e;
+
+  --line: #eeebe5;
+  --line-soft: #f1efeb;
+  --card-line: #ebe8e1;
+  --border: #e3dfd7;
+  --border-strong: #c9c4b9;
+
+  --text: #1a1a17;
+  --text-2: #3f3c36;
+  --text-3: #6e6a62;
+  --text-4: #a09b91;
+  --focus: #4a463e;
+  --placeholder: #757575;
+
+  --red: #b3361f;
+  --red-bg: #fbeae6;
+  --red-line: #efc4bb;
+  --amber: #9a5b00;
+  --amber-bg: #fbf1dc;
+  --green: #2e9d62;
+  --green-bg: #e3f4ea;
+
+  --chat-out: #2e9d62;
+  --chat-out-text: #ffffff;
+  --chat-in: #eeebe5;
+
+  --toggle-off: #d9d5cc;
+  --toggle-on: #2e9d62;
+  --knob: #ffffff;
+
+  --primary: #1a1a17;
+  --primary-text: #fbfaf8;
+
+  --shadow-pop: 0 12px 32px rgba(40, 32, 16, 0.14), 0 0 0 1px rgba(40, 32, 16, 0.04);
+  --dot-grid: rgba(26, 26, 23, 0.06);
+
+  --av-teal-bg: #cdeae5;
+  --av-teal-fg: #1d6b63;
+  --av-amber-bg: #f4e3b8;
+  --av-amber-fg: #8a5a00;
+  --av-slate-bg: #dde4ee;
+  --av-slate-fg: #3d526e;
+  --av-violet-bg: #e3dcf7;
+  --av-violet-fg: #54409a;
+  --av-rose-bg: #f6dbe2;
+  --av-rose-fg: #9b3552;
+}

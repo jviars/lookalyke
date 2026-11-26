@@ -1,0 +1,405 @@
+/* Frame: black (warm light gray in light mode) holding one rounded panel. */
+.frame {
+  height: 100%;
+  padding: var(--frame-gap);
+  background: var(--frame);
+}
+
+.panel {
+  display: flex;
+  height: 100%;
+  min-width: 0;
+  background: var(--sidebar);
+  border-radius: var(--panel-radius);
+  overflow: hidden;
+  position: relative;
+}
+
+/* ---------- Sidebar: icons, account row, and an icon rail (68 px) it collapses to ---------- */
+.sidebar {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0 12px 0 12.7px;
+  overflow: hidden; /* so labels never spill while the width moves */
+  white-space: nowrap;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 11.3px;
+  height: 24px;
+  margin: 24.7px 0 0;
+  padding: 0 10.6px;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-decoration: none;
+  width: fit-content;
+}
+.brand svg { flex: none; }
+
+.nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 28px;
+}
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 36px;
+  padding: 0 10.6px;
+  border-radius: var(--radius-lg);
+  color: var(--text-2);
+  font-size: 14px;
+  text-decoration: none;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease), padding 320ms var(--ease-out);
+}
+.nav-item svg { flex: none; color: var(--text-3); transition: color var(--t-fast) var(--ease); }
+.nav-item:hover { background: var(--hover); }
+.nav-item.is-active { background: var(--nav-active); color: var(--text); font-weight: 600; }
+.nav-item.is-active svg { color: var(--text); }
+.nav-item:hover svg { color: var(--text-2); }
+
+.nav-label {
+  position: relative;
+  height: 18px;
+  margin: 23.7px 0 7.3px;
+  padding: 0 10.6px;
+  color: var(--text-3);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+}
+/* Collapsed: "Services" becomes a thin divider. */
+.nav-label__rule {
+  position: absolute;
+  left: 50%;
+  top: 8.3px;
+  width: 28.8px;
+  height: 1px;
+  margin-left: -14.4px;
+  background: var(--border);
+  transition: opacity 160ms var(--ease);
+}
+
+.services {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  margin-right: -4px;
+  padding-right: 4px;
+}
+.services::-webkit-scrollbar { width: 0; }
+
+.service {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 34px;
+  flex: none;
+  padding: 0 10.7px 0 10.6px;
+  border-radius: var(--radius-lg);
+  color: var(--text-2);
+  font-size: 14px;
+  text-decoration: none;
+  transition: background var(--t-fast) var(--ease), padding 320ms var(--ease-out);
+}
+.service:hover { background: var(--hover); }
+.service.is-active { background: var(--nav-active); color: var(--text); font-weight: 600; }
+.service.is-active .service__count { color: var(--text-2); }
+.service__name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.service__tail { display: inline-flex; align-items: center; }
+.service__count { color: var(--text-3); font-size: 13px; font-weight: 400; }
+.service__status { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 400; }
+.service__status.is-down { color: var(--red); }
+.service__status.is-slow { color: var(--amber); }
+
+/* Google and its parts */
+.svc-group { display: flex; flex-direction: column; flex: none; }
+.service--group { padding: 0; }
+.service__link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 10.7px 0 10.6px;
+  color: inherit;
+  text-decoration: none;
+  border-radius: var(--radius-lg);
+  transition: padding 320ms var(--ease-out);
+}
+.service__link::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius-lg); } /* the whole row is the link */
+.service__chev {
+  position: absolute;
+  right: 28px;
+  top: 5px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  color: var(--text-3);
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.service__chev:hover { background: var(--nav-active); color: var(--text); }
+.service--group.is-within { color: var(--text); }
+.svc-parts {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 1px 0 3px 22px;
+  padding-left: 8px;
+  border-left: 1px solid var(--line);
+  overflow: hidden;
+}
+.service--part { height: 31px; gap: 9px; padding: 0 10.7px 0 9px; font-size: 13.5px; }
+.svc-glyph--part { width: 16px; height: 16px; display: grid; place-items: center; color: var(--text-2); flex: none; }
+
+/* Service glyph: the brand mark, or a tiny boxed letter badge */
+.svc-glyph { width: 16px; height: 16px; display: grid; place-items: center; justify-content: center; flex: none; color: var(--text); } /* justify-content: a logo wider than the box (Quo) overhangs both sides, not just the right */
+.svc-glyph--badge { border-radius: 4.5px; background: var(--tile); border: 1px solid var(--border); }
+.svc-glyph--badge .badge-letter { font-size: 7.4px !important; letter-spacing: -0.02em; color: var(--text); }
+.svc-glyph--plate { background: #ffffff; border: 1px solid color-mix(in srgb, #ffffff 80%, var(--border)); border-radius: 4.5px; }
+
+.sidebar__spacer { flex: 1; }
+
+/* The account row: who you are and which sandbox you are in. The » button sits to its right. */
+.account {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 22px;
+  flex: none;
+}
+.account__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  height: 44.7px;
+  padding: 0 6px;
+  border-radius: 12px;
+  text-align: left;
+  transition: background var(--t-fast) var(--ease), padding 320ms var(--ease-out);
+}
+.account__row:hover,
+.account__row[aria-expanded="true"] { background: var(--nav-active); }
+.account__text { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
+.account__name { font-size: 13px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; line-height: 18px; }
+.account__sandbox { display: inline-flex; align-items: center; gap: 7px; color: var(--text-3); font-size: 12px; line-height: 17px; overflow: hidden; }
+.dot--idle { background: var(--text-4); }
+
+.acct-avatar {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  border-radius: 50%;
+  background: var(--avatar-bg);
+  color: var(--avatar-fg);
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 1;
+  user-select: none;
+}
+
+.collapse-btn {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  color: var(--text-3);
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.collapse-btn:hover { background: var(--hover); color: var(--text); }
+
+/* ----- Collapsed: logo mark, icons, logos, the avatar, then the » button ----- */
+.is-collapsed .nav-item { padding-left: 13.4px; }   /* 18 px icon: centered in the 44.8 px column */
+.is-collapsed .service { padding-left: 14.4px; }   /* 16 px logo: same center as the icons above it */
+.is-collapsed .service--group { padding-left: 0; }
+.is-collapsed .service__link { padding-left: 14.4px; }
+.is-collapsed .nav-label { padding: 0; }
+.is-collapsed .nav-label__text { display: none; }
+.is-collapsed .account { flex-direction: column; gap: 7.7px; align-items: stretch; }
+.is-collapsed .account__row { flex: none; padding-left: 5.9px; }
+.is-collapsed .collapse-btn { align-self: center; }
+.is-collapsed .service__chev { display: none; }
+
+/* Tooltips name each item when the sidebar is collapsed */
+.tip {
+  z-index: 70;
+  padding: 7px 11px;
+  background: var(--tile);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  box-shadow: var(--shadow-pop);
+  font-size: 13px;
+  line-height: 18px;
+  animation: pop-in var(--t-fast) var(--ease);
+}
+
+/* ---------- The account menu and its submenus: they float over the page ---------- */
+.am {
+  z-index: 60;
+  width: 209.3px;
+  padding: 0 4.7px 8px;
+  background: var(--tile);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: var(--shadow-pop);
+  color: var(--text);
+  outline: none;
+  transform-origin: var(--radix-dropdown-menu-content-transform-origin);
+  animation: pop-in var(--t-med) var(--ease);
+}
+.am--rail { width: 240px; }
+.am__head { padding: 12.1px 10px 8.2px; }
+.am__name { font-size: 13px; line-height: 19px; font-weight: 600; }
+.am__email { font-size: 12px; line-height: 17.4px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; }
+.am__sep { height: 1px; margin: 3.9px 6px; background: var(--line); }
+.am__sep--wide { margin: 5px 6px 4.5px; }
+.am__label { padding: 10.5px 10px 3.5px; color: var(--text-3); font-size: 12px; line-height: 18px; font-weight: 500; }
+.am__version { margin-top: 3.3px; padding: 0 10.7px 0; color: var(--text-3); font-size: 11.5px; line-height: 18px; }
+.am__note { padding: 8px 10px 4px; color: var(--text-3); font-size: 12px; line-height: 16.5px; white-space: normal; }
+
+.am-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 36px;
+  padding: 0 8.6px 0 9px;
+  border-radius: 10px;
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+  outline: none;
+  text-decoration: none;
+  user-select: none;
+  white-space: nowrap;
+}
+.am-item[data-highlighted],
+.am-item[data-state="open"] { background: var(--hover-strong); }
+.am-item__icon { display: grid; place-items: center; width: 18px; height: 18px; flex: none; color: var(--text-3); }
+.am-item[data-highlighted] .am-item__icon { color: var(--text-2); }
+.am-item__label { flex: 1; min-width: 0; }
+.am-item__value { display: inline-flex; align-items: center; gap: 7.3px; color: var(--text-3); font-size: 13px; }
+.am-item__value--plain { padding-right: 0; }
+.am-item__count { color: var(--text-3); font-size: 13px; padding-right: 1.3px; }
+.am-item__caret { color: var(--text-3); flex: none; margin-left: 1px; }
+.am-item__check { display: grid; place-items: center; width: 18px; color: var(--text); flex: none; margin-right: 3px; }
+.am-item--sub { padding-right: 8.6px; }
+.am-item--plain { padding-left: 9px; }
+
+.am--sub { padding: 0 4.7px 8px; }
+.am--sandboxes { width: 288.7px; }
+/* A long list of sandboxes (a CI machine makes one per branch) scrolls inside the menu, so "New sandbox" stays in reach. */
+.am-sbx-list { max-height: min(52vh, 440px); overflow-y: auto; overscroll-behavior: contain; }
+.am--theme { width: 179.3px; padding-bottom: 5px; }
+
+/* A sandbox in the submenu: dot, name, "10 apps on · this computer", check */
+.am-sbx {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 51px;
+  padding: 0 4px 0 9px;
+  margin-bottom: 1px;
+  border-radius: 10px;
+  cursor: pointer;
+  outline: none;
+}
+.am-sbx[data-highlighted],
+.am-sbx[data-state="checked"] { background: var(--hover-strong); }
+.am-sbx__text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.am-sbx__name { font-size: 13.4px; line-height: 20px; font-weight: 600; }
+.am-sbx__sub { color: var(--text-3); font-size: 12.5px; line-height: 19px; }
+.am-sbx__sep { white-space: pre; }
+
+/* New sandbox: its keys */
+.keys-list { margin: 14px 0 0; display: grid; gap: 12px; }
+.keys-list dt { color: var(--text-2); font-size: 12.5px; font-weight: 600; margin-bottom: 6px; }
+.keys-list dd { margin: 0; display: flex; gap: 7px; }
+
+@media (max-width: 1100px) {
+  .brand, .nav-label { margin-left: 0; }
+}
+
+
+/* ---------- Main (inset content panel, left edge curved top and bottom) ---------- */
+.main {
+  flex: 1;
+  min-width: 0;
+  margin: 8.67px 1.5px 9px 0;
+  background: var(--content);
+  border-radius: var(--panel-radius);
+  overflow: auto;
+  position: relative;
+}
+
+.main--flush {
+  overflow: hidden;
+}
+
+/* ---------- Page scaffolding ---------- */
+.page {
+  min-height: 100%;
+  padding: 27.7px 36.3px 40px 35.3px;
+}
+
+.page__head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 34px;
+}
+
+.page__title {
+  font-size: 24px;
+  line-height: 32px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+
+.page__lede {
+  margin-top: 8px;
+  max-width: 560px;
+  color: var(--text-3);
+  font-size: 14px;
+  line-height: 19px;
+}
+
+.live {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-3);
+  font-size: 13px;
+}
+
+.live.is-paused .dot {
+  background: var(--text-4);
+}
+
+@media (max-width: 1100px) {
+  .sidebar {
+    width: 208px;
+  }
+}
+

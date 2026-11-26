@@ -1,0 +1,331 @@
+/* ---------- Connect: the button, its panel, and the "⋯" menu ---------- */
+
+/* The one solid button on an app's page. */
+.app-actions {
+  position: relative;
+  top: -0.6px;
+  display: flex;
+  align-items: center;
+  gap: 7.4px;
+  margin-right: 3px;
+}
+.connect {
+  position: relative;
+  display: inline-flex;
+}
+.connect__btn {
+  height: 35.3px;
+  padding: 0 14px 0 14.5px;
+  gap: 7.4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.connect__btn--soft {
+  height: 30px;
+  padding: 0 11px 0 10px;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 400;
+}
+.connect__btn--soft svg {
+  color: var(--text-2);
+}
+
+.menu-wrap {
+  position: relative;
+  display: inline-flex;
+}
+.app-actions__more {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+}
+.app-actions__more[aria-expanded="true"] {
+  background: var(--hover);
+  color: var(--text);
+}
+.more-menu {
+  right: 0;
+  top: calc(100% + 8px);
+  width: 224px;
+  padding: 6px;
+}
+.more-menu .pop__item {
+  text-decoration: none;
+}
+.pop__item--danger,
+.pop__item--danger:hover {
+  color: var(--red);
+}
+
+/* ---------- The panel: anchored under the button, not a full-screen dialog ---------- */
+.cpanel {
+  top: calc(100% + 8px);
+  right: 0;
+  width: min(480px, calc(100vw - 32px));
+  padding: 0;
+  border-radius: 16px;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.55), 0 2px 10px rgba(0, 0, 0, 0.35);
+  text-align: left;
+  font-weight: 400;
+}
+:root[data-theme="light"] .cpanel {
+  box-shadow: 0 18px 44px rgba(40, 32, 16, 0.16), 0 2px 10px rgba(40, 32, 16, 0.08);
+}
+.cpanel.is-top {
+  top: auto;
+  bottom: calc(100% + 8px);
+}
+.cpanel.is-left {
+  right: auto;
+  left: 0;
+}
+
+.cpanel__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 15.9px 16px 0;
+}
+.cpanel__title {
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+  color: var(--text);
+}
+.cpanel__sub {
+  margin-top: 2px;
+  color: var(--text-3);
+  font-size: 12.5px;
+  line-height: 19px;
+}
+.cpanel__close {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin: 0 -2px 0 0;
+  border-radius: 9px;
+  color: var(--text-3);
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.cpanel__close:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* Keys | .env | Try it */
+.ctabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 2px;
+  margin: 13.4px 16px 0;
+  padding: 3px;
+}
+.ctab {
+  height: 29.5px;
+  border-radius: 9px;
+  color: var(--text-2);
+  font-size: 12.5px;
+  text-align: center;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.ctab:hover {
+  color: var(--text);
+}
+.ctab.is-active {
+  background: var(--nav-active);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.cpanel__body {
+  padding: 16.8px 16px 17px;
+}
+
+/* One row per value: name and hint, then a read-only field and its buttons */
+.cfield + .cfield {
+  margin-top: 12.7px;
+}
+.cfield__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 18px;
+}
+.cfield__label {
+  color: var(--text-2);
+  font-size: 12.5px;
+  line-height: 18px;
+  font-weight: 600;
+}
+.cfield__hint {
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 18px;
+  text-align: right;
+}
+.cfield__setup {
+  color: inherit;
+  text-decoration: none;
+}
+.cfield__setup:hover {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.cfield__row {
+  display: flex;
+  gap: 7px;
+  margin-top: 6px;
+}
+.cfield__input {
+  flex: 1;
+  min-width: 0;
+  height: 35.3px;
+  padding: 0 12.3px;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text);
+  font-size: 12px;
+  outline: none;
+  text-overflow: ellipsis;
+  transition: border-color var(--t-fast) var(--ease);
+}
+.cfield__input:focus {
+  border-color: var(--border-strong);
+}
+.cfield__show,
+.cfield__copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 35.3px;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text-2);
+  font-size: 12px;
+  white-space: nowrap;
+  transition: border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
+}
+.cfield__show {
+  width: 51.8px;
+  color: var(--text);
+}
+.cfield__copy {
+  min-width: 35.3px;
+  padding: 0 10px;
+}
+.cfield__show:hover,
+.cfield__copy:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+.cfield__copy.is-copied {
+  color: var(--green);
+  border-color: color-mix(in srgb, var(--green) 45%, var(--border));
+  padding: 0 12px 0 10px;
+}
+.cfield__warn {
+  margin-top: 6px;
+  color: var(--amber);
+  font-size: 12.5px;
+  line-height: 18px;
+}
+.cfield__warn .link {
+  color: var(--amber);
+}
+
+/* .env and Try it: the same code block as everywhere, one shade darker than the panel */
+.cpanel__code {
+  margin: 0;
+  padding: 14.7px 17px;
+  background: var(--content);
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--text);
+  user-select: text;
+}
+.cpanel__codewrap {
+  position: relative;
+}
+.cpanel__codecopy {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  color: var(--text-3);
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.cpanel__codecopy:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.cpanel__codecopy.is-copied {
+  color: var(--green);
+}
+.cpanel__note {
+  margin-top: 9px;
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 17.5px;
+}
+
+.cpanel__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12.8px 16.7px 12px 16px;
+  border-top: 1px solid var(--line);
+}
+.cpanel__foot p {
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 16.5px;
+}
+.cpanel__foot .link {
+  color: var(--text);
+}
+.cpanel__foot .btn {
+  height: 34px;
+  padding: 0 11.7px;
+  font-size: 12.5px;
+  font-weight: 600;
+  flex: none;
+}
+
+/* The reset confirmation names what it will wipe */
+.modal__list {
+  margin: 8px 0 10px;
+  padding-left: 18px;
+  list-style: disc;
+  color: var(--text-2);
+}
+.modal__list li + li {
+  margin-top: 3px;
+}
+.modal__list li::marker {
+  color: var(--text-4);
+}
+.modal__body p + .modal__list,
+.modal__list + p {
+  margin-top: 8px;
+}
+
+@media (max-width: 760px) {
+  .cpanel__foot {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}

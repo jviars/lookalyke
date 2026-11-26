@@ -1,0 +1,258 @@
+/* ---------- Setup ---------- */
+.setup {
+  padding-top: 21px;
+}
+.setup .page__lede {
+  max-width: 560px;
+  margin-top: 9.3px;
+}
+.setup .block__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 24px;
+}
+.sandbox-chip {
+  display: inline-block;
+  padding: 1px 8px;
+  margin-left: 4px;
+  border-radius: 7px;
+  background: var(--raised);
+  border: 1px solid var(--card-line);
+  font-size: 13px;
+  font-weight: 500;
+  vertical-align: 1px;
+}
+
+.rows-plain {
+  margin-top: 12px;
+}
+.kv {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 300px) 108px;
+  align-items: center;
+  column-gap: 24px;
+  min-height: 68px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.kv__name {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+}
+.kv__sub {
+  color: var(--text-3);
+  font-size: 13px;
+  line-height: 19px;
+}
+.kv__value {
+  padding: 8px 12px;
+  background: var(--tile);
+  border-radius: 8px;
+  font-size: 12px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kv__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.kv--foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  min-height: 62px;
+}
+
+.line {
+  border-top: 1px solid var(--line);
+}
+.line__head {
+  display: grid;
+  grid-template-columns: 32px 200px minmax(0, 1fr) 20px;
+  align-items: center;
+  column-gap: 14px;
+  width: 100%;
+  min-height: 56px;
+  padding: 10px 0;
+  text-align: left;
+}
+.line__name {
+  font-size: 14px;
+  font-weight: 600;
+}
+.line__addr {
+  color: var(--text-3);
+  font-size: 12px;
+}
+.line__chev {
+  width: 7px;
+  height: 7px;
+  border-right: 1.5px solid var(--text-3);
+  border-bottom: 1.5px solid var(--text-3);
+  transform: rotate(45deg);
+  margin-left: auto;
+  margin-right: 4px;
+  transition: transform var(--t-med) var(--ease);
+}
+.line.is-open .line__chev {
+  transform: rotate(-135deg);
+}
+.line__body {
+  padding: 0 0 16px 46px;
+}
+.line__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 10px;
+}
+
+.hosts {
+  margin-top: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.host {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 34px;
+  padding: 0 4px 0 12px;
+  background: var(--raised);
+  border: 1px solid var(--card-line);
+  border-radius: 10px;
+  font-size: 12.5px;
+}
+.host--empty {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--text-3);
+  font-family: var(--font-sans);
+  font-size: 13px;
+}
+.host .icon-btn {
+  width: 26px;
+  height: 26px;
+}
+.host-add {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+  max-width: 380px;
+}
+.host-add .input {
+  flex: 1;
+}
+.host-add .input input {
+  font-size: 12.5px;
+}
+
+.person {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+}
+.person__seen {
+  margin-left: auto;
+  color: var(--text-3);
+  font-size: 12.5px;
+}
+.invite {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.invite__link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 560px;
+}
+.invite__link code {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 12px;
+  background: var(--tile);
+  border-radius: 8px;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.signout {
+  margin-top: 22px;
+  color: var(--text-3);
+  font-size: 13px;
+}
+
+@media (max-width: 1100px) {
+  .kv {
+    grid-template-columns: 1fr;
+    row-gap: 8px;
+  }
+  .line__head {
+    grid-template-columns: 32px 1fr 20px;
+  }
+  .line__addr {
+    display: none;
+  }
+}
+
+/* Connect fields inside an app's section on Setup: the same rows as the panel, a little wider */
+.block__tools {
+  display: flex;
+  gap: 8px;
+  flex: none;
+}
+.line__body--fields {
+  max-width: 620px;
+  padding-top: 4px;
+}
+.line__body--fields .cfield__input {
+  padding: 0 14px;
+}
+
+/* ---------- People and Your account ---------- */
+.people .block, .account-page .block { max-width: 760px; }
+.block__title .count { color: var(--text-3); font-weight: 400; margin-left: 4px; }
+.person-list { margin-top: 10px; }
+.person-row, .passkey-row, .invite-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 62px;
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+}
+.person-row__who { flex: 1; min-width: 0; }
+.person-row__name { display: flex; align-items: center; gap: 8px; font-size: 14px; line-height: 20px; font-weight: 600; }
+.person-row__email { color: var(--text-3); font-size: 13px; line-height: 18px; }
+.person-row__seen { color: var(--text-3); font-size: 12.5px; }
+.person-row__spacer { width: 32px; }
+.invite-actions { margin-top: 14px; }
+.invite-list { margin-top: 14px; }
+.invite-row { min-height: 54px; }
+.invite-row__url { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 7px 11px; background: var(--tile); border-radius: 8px; font-size: 12px; }
+.invite-row__exp { color: var(--text-3); font-size: 12.5px; white-space: nowrap; }
+.passkey-row { min-height: 56px; color: var(--text-2); }
+.passkey-row__what { flex: 1; }
+.passkey-row__name { color: var(--text); font-size: 14px; font-weight: 600; }
+.passkey-row__when { color: var(--text-3); font-size: 12.5px; }
+.form-rows { margin-top: 12px; display: grid; gap: 12px; max-width: 420px; }
+.form-row { display: grid; gap: 6px; }
+.form-row label { color: var(--text-2); font-size: 12.5px; font-weight: 600; }
+.form-actions { display: flex; align-items: center; gap: 12px; margin-top: 4px; }
+.form-note { color: var(--green); font-size: 13px; }

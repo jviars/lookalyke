@@ -1,0 +1,140 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+
+jobs:
+  check:
+    name: Typecheck, test, and install the release package
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      # Corepack ships with Node and reads "packageManager" from package.json, so the pnpm version lives in one place.
+      - run: corepack enable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - name: Typecheck (server and dashboard)
+        run: pnpm typecheck
+
+      - name: Server tests
+        run: pnpm --filter lookalyke test
+
+      - name: Build and pack the release
+        run: pnpm release:pack
+
+      - name: The built command starts, answers, and stops
+        run: |
+          node packages/server/dist/cli.js --memory --port 4199 --quiet &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:4199/_lookalyke/health; then break; fi
+            sleep 1
+          done
+          echo
+          curl -fsS http://127.0.0.1:4199/_lookalyke/health | grep -q '"ok":true'
+          # The dashboard is packaged inside dist.
+          curl -fsS http://127.0.0.1:4199/ | grep -qi '<!doctype html>'
+          node packages/server/dist/cli.js status --url http://127.0.0.1:4199
+          kill -TERM "$pid"
+          wait "$pid"
+
+      - name: Install and test the tarball in a fresh npm project
+        run: sh scripts/smoke-package.sh artifacts/lookalyke-*.tgz
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lookalyke-package
+          path: artifacts/lookalyke-*.tgz
+          if-no-files-found: error
+
+  conformance:
+    name: Fakes against the vendors' API descriptions
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: corepack enable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # Configs identify the sources and expected versions. Some vendors publish at mutable URLs.
+      - uses: actions/cache@v4
+        with:
+          path: packages/server/test/conformance/.cache
+          key: conformance-specs-${{ hashFiles('packages/server/test/conformance/apps/*.ts') }}
+      - name: Require Stripe, Square, and Twilio conformance
+        run: pnpm --filter lookalyke conformance --app stripe,square,twilio
+      - name: Audit all nine configured apps
+        id: full-audit
+        continue-on-error: true
+        run: pnpm --filter lookalyke conformance
+      - name: Highlight outstanding full-audit findings
+        if: steps.full-audit.outcome == 'failure'
+        run: echo "::warning::The full provider audit reported open findings. Review the conformance report artifact."
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: conformance-report
+          path: packages/server/test/conformance/.report/summary.json
+          if-no-files-found: ignore
+
+  e2e:
+    name: Dashboard end-to-end tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: corepack enable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @lookalyke/dashboard exec playwright install --with-deps chromium
+      - run: pnpm test:e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-traces
+          path: packages/dashboard/test-results
+          if-no-files-found: ignore
+
+  docker:
+    name: Docker image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t lookalyke:ci .
+      - name: It starts, passes its health check and does not run as root
+        run: |
+          docker run -d --name lk -p 4100:4100 -v lk-data:/data lookalyke:ci
+          ok=""
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:4100/_lookalyke/health; then ok=1; break; fi
+            sleep 1
+          done
+          echo
+          if [ -z "$ok" ]; then docker logs lk; exit 1; fi
+          docker exec lk sh -c "grep '^Uid:' /proc/1/status" | grep -qE 'Uid:[[:space:]]+1000[[:space:]]'
+          docker exec lk test -f /data/lookalyke.db
+          docker exec lk lookalyke version
+          docker stop lk

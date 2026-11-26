@@ -1,0 +1,292 @@
+/* Two-pane layout used by Activity: the list scrolls, the rail stays put. */
+.split {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+}
+.split__main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* ---------- Activity ---------- */
+.activity__head {
+  gap: 12px;
+}
+.activity__tools {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.activity__tools .text-btn {
+  padding: 0 12px;
+}
+.activity__search {
+  width: 299px;
+  margin-right: 2px;
+}
+
+.activity__connected {
+  margin-top: 10px;
+  color: var(--text-3);
+  font-size: 13px;
+  line-height: 19px;
+}
+.activity__connected .mono {
+  font-size: 12px;
+  color: var(--text-3);
+}
+.activity__connected .link {
+  color: var(--text);
+  font-size: 13px;
+}
+
+.activity__chips {
+  margin-top: 22.3px;
+  margin-left: 0;
+}
+
+.group {
+  margin-top: 27.1px;
+}
+.group + .group {
+  margin-top: 25.1px;
+}
+.group__title {
+  padding: 0 8px;
+  margin-bottom: 7px;
+  color: var(--text-2);
+  font-size: 12.8px;
+  line-height: 20px;
+  font-weight: 600;
+}
+.group__title .count,
+.count {
+  color: var(--text-3);
+  font-weight: 400;
+}
+
+/* ---------- Rows ---------- */
+/*
+ * Each group is one grid so the action buttons (Send again, Bring back up)
+ * share a left-aligned column and the status codes share a right-aligned one,
+ * as in the mockup. Rows join it with subgrid.
+ */
+.rows {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+}
+.row {
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+  align-items: start;
+  padding: 11.9px 8px;
+  border-top: 1px solid var(--line);
+}
+.row > .tile {
+  grid-column: 1;
+  margin-right: 14px;
+}
+.row__body {
+  grid-column: 2;
+  min-width: 0;
+  /* A few px of slack so the longest title in the mockup stays on one line. */
+  margin-right: -4px;
+}
+.row__title {
+  color: var(--text);
+  font-size: 14px;
+  line-height: 20px;
+}
+.row__line {
+  margin-top: 3px;
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.row__link {
+  color: inherit;
+  font: inherit;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.row__link:hover {
+  color: var(--text);
+}
+.row__action {
+  grid-column: 3;
+  justify-self: start;
+  align-self: center;
+  margin-left: 14px;
+}
+.row__end {
+  grid-column: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  text-align: right;
+  justify-self: end;
+}
+.row__code {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 20px;
+  white-space: nowrap;
+}
+.row__code.is-error {
+  color: var(--red);
+}
+.row__code.is-warn {
+  color: var(--amber);
+}
+.row__time {
+  margin-top: 3px;
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.empty {
+  padding: 72px 0;
+  text-align: center;
+}
+.empty__title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+.empty__body {
+  margin: 6px auto 0;
+  max-width: 340px;
+  color: var(--text-3);
+  font-size: 13px;
+  line-height: 19px;
+}
+
+/* ---------- Rail: Make something happen ---------- */
+.rail {
+  width: 299.8px;
+  flex: none;
+  align-self: flex-start;
+  border-left: 1px solid var(--line-soft);
+  padding: 31.4px 27.4px 56px 28.3px;
+  max-height: 100%;
+  overflow-y: auto;
+}
+.rail__title {
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+}
+.rail__lede {
+  margin-top: 5.3px;
+  color: var(--text-3);
+  font-size: 13px;
+  line-height: 19px;
+}
+.rail__list {
+  margin-top: 18.6px;
+}
+.rail__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7.7px 8px 13.1px 6px;
+  border-top: 1px solid var(--line);
+  color: var(--text-3);
+  transition: background var(--t-fast) var(--ease);
+  border-radius: 0;
+}
+.rail__item:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.rail__text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.rail__name {
+  color: var(--text);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+}
+.rail__hint {
+  margin-top: 2.7px;
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 18px;
+}
+.rail__seed {
+  margin-top: 28px;
+  padding-top: 19.3px;
+  border-top: 1px solid var(--line);
+}
+.rail__seed-name {
+  margin-top: 3.4px;
+  font-size: 14px;
+  line-height: 20px;
+}
+.rail__seed-blurb {
+  margin-top: 5.3px;
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 18px;
+}
+.rail__seed .link {
+  display: inline-block;
+  position: relative;
+  top: -3.3px;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+@media (max-width: 1180px) {
+  .split {
+    flex-direction: column;
+    height: auto;
+    min-height: 100%;
+  }
+  .split__main {
+    flex: none;
+    overflow: visible;
+  }
+  .rail {
+    width: auto;
+    flex: none;
+    align-self: stretch;
+    max-height: none;
+    border-left: 0;
+    border-top: 1px solid var(--line-soft);
+    padding: 28px 36px 40px;
+  }
+  .rail__list {
+    max-width: 420px;
+  }
+  .activity__head {
+    flex-wrap: wrap;
+  }
+  .activity__tools {
+    flex: 1 1 100%;
+    margin: 8px 0 0;
+  }
+  .activity__search {
+    flex: 1;
+    width: auto;
+  }
+}
