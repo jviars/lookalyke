@@ -1,7 +1,8 @@
-import { CaretRight } from "@phosphor-icons/react";
-import { useDeferredValue, useMemo, useState } from "react";
+import { CaretRight, Lightning, MagnifyingGlass } from "@phosphor-icons/react";
+import { useCallback, useDeferredValue, useMemo, useState } from "react";
 import { Link } from "react-router";
 import { EventRow } from "../components/EventRow";
+import { Modal } from "../components/Modal";
 import { APP_BY_ID } from "../data/catalog";
 import { actions, useStore } from "../data/store";
 import { useConnectAll } from "../data/useConnect";
@@ -9,6 +10,7 @@ import type { ActivityEvent } from "../data/types";
 import { copy } from "../lib/clipboard";
 import { dayHeading } from "../lib/format";
 import { useNow } from "../lib/useNow";
+import { useMobileLayout } from "../lib/useMobileLayout";
 
 type Filter = "all" | "attention" | "webhook" | "messages" | "ai";
 
@@ -40,6 +42,7 @@ const RAIL: Array<[string, string]> = [
 const JUST_NOW_MS = 3 * 60 * 1000;
 
 export function Activity() {
+  const mobile = useMobileLayout();
   const events = useStore((s) => s.events);
   const paused = useStore((s) => s.paused);
   const enabled = useStore((s) => s.enabled);
@@ -52,6 +55,8 @@ export function Activity() {
 
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
+  const [triggerOpen, setTriggerOpen] = useState(false);
+  const closeTriggers = useCallback(() => setTriggerOpen(false), []);
   const deferred = useDeferredValue(query);
 
   const counts = useMemo(() => {
@@ -100,6 +105,32 @@ export function Activity() {
   const triggers = RAIL.map(([a, t]) => ({ app: APP_BY_ID[a], trig: serverTriggers[a]?.find((x) => x.id === t) })).filter(
     (x) => x.app && x.trig && enabled.includes(x.app.id),
   );
+  const triggerList = (
+    <>
+      <ul className="rail__list">
+        {triggers.map(({ app, trig }) => (
+          <li key={`${app!.id}:${trig!.id}`}>
+            <button className="rail__item" onClick={() => {
+              if (mobile) closeTriggers();
+              void actions.trigger(app!.id, trig!.id);
+            }}>
+              <span className="rail__text">
+                <span className="rail__name">{trig!.label}</span>
+                <span className="rail__hint">{trig!.hint}</span>
+              </span>
+              <CaretRight size={20} aria-hidden="true" />
+            </button>
+          </li>
+        ))}
+      </ul>
+      <div className="rail__seed">
+        <div className="eyebrow">Starting data</div>
+        <div className="rail__seed-name">{seed?.name ?? "Empty"}</div>
+        <p className="rail__seed-blurb">{seed?.short}</p>
+        <Link className="link" to="/break#starting-data" onClick={closeTriggers}>Change</Link>
+      </div>
+    </>
+  );
 
   return (
     <div className="split">
@@ -112,9 +143,16 @@ export function Activity() {
             <span className="dot dot--green" />
             {paused ? "Paused" : stream === "down" ? "Reconnecting" : "Live"}
           </span>
+          {mobile && (
+            <button className="btn activity__trigger" aria-label="Make something happen" onClick={() => setTriggerOpen(true)}>
+              <Lightning size={17} aria-hidden="true" />
+              Trigger
+            </button>
+          )}
           <div className="activity__tools">
             <label className="input activity__search">
-              <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find by ID, path or phone number" aria-label="Find by ID, path or phone number" />
+              {mobile && <MagnifyingGlass size={17} aria-hidden="true" />}
+              <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={mobile ? "Search activity" : "Find by ID, path or phone number"} aria-label="Find by ID, path or phone number" />
             </label>
             <button className="text-btn" onClick={() => actions.setPaused(!paused)}>
               {paused ? "Resume" : "Pause"}
@@ -171,37 +209,19 @@ export function Activity() {
         ))}
       </section>
 
-      <aside className="rail" aria-labelledby="rail-title">
+      {!mobile && <aside className="rail" aria-labelledby="rail-title">
         <h2 className="rail__title" id="rail-title">
           Make something happen
         </h2>
         <p className="rail__lede">Things that normally come from outside. Your app gets the same webhook the real service would send.</p>
 
-        <ul className="rail__list">
-          {triggers.map(({ app, trig }) => (
-            <li key={`${app!.id}:${trig!.id}`}>
-              <button className="rail__item" onClick={() => actions.trigger(app!.id, trig!.id)}>
-                <span className="rail__text">
-                  <span className="rail__name">{trig!.label}</span>
-                  <span className="rail__hint">{trig!.hint}</span>
-                </span>
-                <CaretRight size={20} aria-hidden="true" />
-              </button>
-            </li>
-          ))}
-        </ul>
-
-        <div className="rail__seed">
-          <div className="eyebrow">Starting data</div>
-          <div className="rail__seed-name">{seed?.name ?? "Empty"}</div>
-          <p className="rail__seed-blurb">
-            {seed?.short}
-          </p>
-          <Link className="link" to="/break#starting-data">
-            Change
-          </Link>
-        </div>
-      </aside>
+        {triggerList}
+      </aside>}
+      {mobile && triggerOpen && (
+        <Modal title="Make something happen" onClose={closeTriggers} actions={<button className="btn" onClick={closeTriggers}>Done</button>}>
+          {triggerList}
+        </Modal>
+      )}
     </div>
   );
 }

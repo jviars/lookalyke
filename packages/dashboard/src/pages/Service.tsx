@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, NavLink, useParams, useSearchParams } from "react-router";
 import { AppGlyph, AppTile } from "../components/AppIcon";
 import { Empty } from "../components/Empty";
+import { PaneBack } from "../components/PaneBack";
 import { AppActions } from "../components/Connect";
 import { CardControls, ModeControl, modeNote } from "../components/Behavior";
 import { TriggerMenu } from "../components/Triggers";
@@ -13,6 +14,7 @@ import type { ActivityEvent, AppDef, AppPart, Mode, WebhookDelivery } from "../d
 import { copy } from "../lib/clipboard";
 import { clockTime, clockTimeSec, dayHeading, formatDuration } from "../lib/format";
 import { useNow } from "../lib/useNow";
+import { useMobileLayout } from "../lib/useMobileLayout";
 import { Phone } from "./Phone";
 import { Inbox } from "./Inbox";
 
@@ -217,6 +219,7 @@ function ServicePage({ app, part }: { app: AppDef; part?: AppPart }) {
 /* ================= Requests ================= */
 
 function RequestsTab({ app, events, base, sandboxKey }: { app: AppDef; events: ActivityEvent[]; base: string; sandboxKey: string }) {
+  const mobile = useMobileLayout();
   const now = useNow(15000);
   const [filter, setFilter] = useState<"all" | "errors">("all");
   const [selected, setSelected] = useState<string | null>(null);
@@ -239,7 +242,7 @@ function RequestsTab({ app, events, base, sandboxKey }: { app: AppDef; events: A
   }, [list, now]);
 
   return (
-    <div className="svc-split">
+    <div className="svc-split" data-detail={!!selected}>
       <div className="svc-list">
         <div className="chips chips--list">
           <button className={`chip${filter === "all" ? " is-active" : ""}`} onClick={() => setFilter("all")}>
@@ -258,7 +261,7 @@ function RequestsTab({ app, events, base, sandboxKey }: { app: AppDef; events: A
             <ul>
               {items.map((e) => (
                 <li key={e.id}>
-                  <button className={`req${current?.id === e.id ? " is-selected" : ""}`} onClick={() => setSelected(e.id)} aria-current={current?.id === e.id}>
+                  <button className={`req${current?.id === e.id && (!mobile || selected) ? " is-selected" : ""}`} onClick={() => setSelected(e.id)} aria-current={current?.id === e.id && (!mobile || !!selected)}>
                     <span className={`req__code mono${(e.httpStatus ?? 0) >= 400 ? " is-error" : ""}`}>{e.httpStatus ?? <Empty />}</span>
                     <span className="req__main">
                       <span className="req__title">{e.title}</span>
@@ -276,6 +279,7 @@ function RequestsTab({ app, events, base, sandboxKey }: { app: AppDef; events: A
       </div>
 
       <div className="svc-detail">
+        {mobile && selected && <PaneBack label="Requests" active onBack={() => setSelected(null)} />}
         {current ? (
           <RequestDetail e={current} app={app} base={base} sandboxKey={sandboxKey} />
         ) : events.length ? (
@@ -409,6 +413,7 @@ function HookRow({ w, onResend }: { w: WebhookDelivery; onResend: () => void }) 
 /* ================= Webhooks ================= */
 
 function WebhooksTab({ app, events }: { app: AppDef; events: ActivityEvent[] }) {
+  const mobile = useMobileLayout();
   const [selected, setSelected] = useState<string | null>(null);
   const current = events.find((e) => e.id === selected) ?? events[0];
   const now = useNow(15000);
@@ -428,7 +433,7 @@ function WebhooksTab({ app, events }: { app: AppDef; events: ActivityEvent[] }) 
   }
 
   return (
-    <div className="svc-split">
+    <div className="svc-split" data-detail={!!selected && current?.id === selected}>
       <div className="svc-list">
         {groups.map(([day, items]) => (
           <section key={day}>
@@ -436,7 +441,7 @@ function WebhooksTab({ app, events }: { app: AppDef; events: ActivityEvent[] }) 
             <ul>
               {items.map((e) => (
                 <li key={e.id}>
-                  <button className={`req${current?.id === e.id ? " is-selected" : ""}`} onClick={() => setSelected(e.id)}>
+                  <button className={`req${current?.id === e.id && (!mobile || selected === e.id) ? " is-selected" : ""}`} onClick={() => setSelected(e.id)}>
                     <span className={`req__code mono${(e.httpStatus ?? 0) >= 400 ? " is-error" : ""}`}>{e.httpStatus ?? <Empty />}</span>
                     <span className="req__main">
                       <span className="req__title mono-title">{e.title}</span>
@@ -451,6 +456,7 @@ function WebhooksTab({ app, events }: { app: AppDef; events: ActivityEvent[] }) 
         ))}
       </div>
       <div className="svc-detail">
+        {mobile && selected && current?.id === selected && <PaneBack label="Webhooks" active onBack={() => setSelected(null)} />}
         {current && (
           <article className="detail">
             <header className="detail__head">

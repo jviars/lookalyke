@@ -15,6 +15,7 @@ import "./styles/apps.css";
 import "./styles/auth.css";
 import "./styles/setup.css";
 import "./styles/connect.css";
+import "./styles/mobile.css";
 
 boot();
 

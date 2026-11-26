@@ -1,4 +1,5 @@
-import { CaretDoubleLeft, CaretDown, CaretRight, Lightning, Pulse, SlidersHorizontal, SquaresFour } from "@phosphor-icons/react";
+import { CaretDoubleLeft, CaretDown, CaretRight, Lightning, Pulse, SlidersHorizontal, SquaresFour, Stack } from "@phosphor-icons/react";
+import * as PO from "@radix-ui/react-popover";
 import { motion, useReducedMotion } from "motion/react";
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, NavLink, useLocation, useMatch } from "react-router";
@@ -83,13 +84,8 @@ function NavItem({ item, collapsed, reduce }: { item: (typeof NAV)[number]; coll
 export function Sidebar() {
   const { collapsed, toggle } = useSidebar();
   const reduce = !!useReducedMotion();
-  const enabled = useStore((s) => s.enabled);
-  const counts = useStore((s) => s.counts);
-  const behavior = useStore((s) => s.behavior);
-  const partsOff = useStore((s) => s.partsOff);
   const session = useStore((s) => s.session);
   const active = useStore((s) => s.sandboxes.find((b) => b.id === s.activeSandbox) ?? s.sandboxes[0]);
-  const { pathname } = useLocation();
 
   const local = session.mode !== "account";
   const me = session.person;
@@ -124,17 +120,7 @@ export function Sidebar() {
         <span className="nav-label__rule" aria-hidden="true" style={{ opacity: collapsed ? 1 : 0 }} />
       </div>
 
-      <nav className="services" aria-label="Services">
-        {enabled.map((id) => {
-          const app = APP_BY_ID[id];
-          if (!app) return null;
-          return app.parts?.length ? (
-            <ServiceGroup key={id} app={app} collapsed={collapsed} reduce={reduce} counts={counts} behavior={behavior} partsOff={partsOff} pathname={pathname} />
-          ) : (
-            <ServiceRow key={id} app={app} collapsed={collapsed} reduce={reduce} count={counts[id] ?? 0} mode={behavior[id]?.mode ?? "normal"} />
-          );
-        })}
-      </nav>
+      <ServiceLinks collapsed={collapsed} reduce={reduce} />
 
       <div className="sidebar__spacer" />
 
@@ -160,6 +146,84 @@ export function Sidebar() {
         </Tip>
       </div>
     </motion.aside>
+  );
+}
+
+export function MobileNavigation() {
+  const [servicesOpen, setServicesOpen] = useState(false);
+  const { pathname } = useLocation();
+  const name = useStore(selectors.accountName);
+  const session = useStore((s) => s.session);
+  const active = useStore((s) => s.sandboxes.find((b) => b.id === s.activeSandbox) ?? s.sandboxes[0]);
+
+  return (
+    <>
+      <header className="mobile-header">
+        <Link to="/" className="brand" aria-label="Lookalyke">
+          <LookalykeMark />
+          Lookalyke
+        </Link>
+        <PO.Root open={servicesOpen} onOpenChange={setServicesOpen} modal>
+          <PO.Trigger asChild>
+            <button className="mobile-services-btn" aria-label="Open services">
+              <Stack size={17} aria-hidden="true" />
+              Services
+            </button>
+          </PO.Trigger>
+          <PO.Portal>
+            <PO.Content className="am mobile-services" align="end" sideOffset={8} collisionPadding={12} aria-label="Enabled services">
+              <div className="mobile-services__head">
+                <h2>Services</h2>
+                <Link to="/apps" className="link" onClick={() => setServicesOpen(false)}>Browse apps</Link>
+              </div>
+              <ServiceLinks collapsed={false} reduce onNavigate={() => setServicesOpen(false)} />
+            </PO.Content>
+          </PO.Portal>
+        </PO.Root>
+        <AccountMenu collapsed={false} mobile>
+          <button className="mobile-account" aria-label={`${name}, ${active?.name ?? ""} sandbox. Account menu`}>
+            <span className="mobile-account__sandbox">{active?.name}</span>
+            <Avatar name={session.person?.name} computer={session.mode !== "account"} size={28} />
+          </button>
+        </AccountMenu>
+      </header>
+      <nav className="mobile-nav" aria-label="Main">
+        {NAV.map(({ to, label, end, icon: Icon }) => {
+          const active = to === "/" ? pathname === "/" : pathname.startsWith(to) || (to === "/apps" && pathname.startsWith("/services/"));
+          return (
+            <Link key={to} to={to} className={active ? "is-active" : undefined} aria-current={active ? (end || pathname === to ? "page" : "location") : undefined}>
+              <Icon size={21} weight={active ? "bold" : "regular"} aria-hidden="true" />
+              <span>{label}</span>
+            </Link>
+          );
+        })}
+      </nav>
+    </>
+  );
+}
+
+function ServiceLinks({ collapsed, reduce, onNavigate }: { collapsed: boolean; reduce: boolean; onNavigate?: () => void }) {
+  const enabled = useStore((s) => s.enabled);
+  const counts = useStore((s) => s.counts);
+  const behavior = useStore((s) => s.behavior);
+  const partsOff = useStore((s) => s.partsOff);
+  const { pathname } = useLocation();
+
+  return (
+    <nav className="services" aria-label="Services" onClick={(event) => {
+      if (event.target instanceof Element && event.target.closest("a")) onNavigate?.();
+    }}>
+      {enabled.map((id) => {
+        const app = APP_BY_ID[id];
+        if (!app) return null;
+        return app.parts?.length ? (
+          <ServiceGroup key={id} app={app} collapsed={collapsed} reduce={reduce} counts={counts} behavior={behavior} partsOff={partsOff} pathname={pathname} />
+        ) : (
+          <ServiceRow key={id} app={app} collapsed={collapsed} reduce={reduce} count={counts[id] ?? 0} mode={behavior[id]?.mode ?? "normal"} />
+        );
+      })}
+      {onNavigate && enabled.length === 0 && <p className="mobile-services__empty">No services enabled.</p>}
+    </nav>
   );
 }
 

@@ -123,7 +123,6 @@ export function Auth({ mode }: { mode: AuthMode }) {
           </div>
 
           <footer className="auth__foot">
-            <span>Open source</span>
             <span>v0.1</span>
             <a className="link link--muted" href="https://github.com" target="_blank" rel="noreferrer">
               GitHub

@@ -4,11 +4,13 @@ import { Link } from "react-router";
 import { Avatar } from "../components/Avatar";
 import { AppActions } from "../components/Connect";
 import { AppTile } from "../components/AppIcon";
+import { PaneBack } from "../components/PaneBack";
 import { actions, useStore } from "../data/store";
 import type { AppDef, Phone as PhoneT, PhoneMessage, TextOutcome } from "../data/types";
 import { copy } from "../lib/clipboard";
 import { clockTime, dividerStamp, formatPhone, listStamp } from "../lib/format";
 import { useNow } from "../lib/useNow";
+import { useMobileLayout } from "../lib/useMobileLayout";
 import { useStickToBottom } from "../lib/useStick";
 
 type Filter = "all" | "unread" | "opted";
@@ -23,6 +25,7 @@ const lastAt = (p: PhoneT) => p.messages[p.messages.length - 1]?.at ?? 0;
  * real service would.
  */
 export function Phone({ app }: { app: AppDef }) {
+  const mobile = useMobileLayout();
   const book = useStore((s) => s.phones[app.id]);
   const phones = useMemo(() => book?.phones ?? [], [book]);
   const now = useNow(20000);
@@ -45,12 +48,17 @@ export function Phone({ app }: { app: AppDef }) {
   }, [sorted, filter, query]);
 
   const current = phones.find((p) => p.id === selectedId) ?? sorted[0];
+  const showChat = !!selectedId && current?.id === selectedId;
+  const backToPhones = () => {
+    setDrawer(false);
+    setSelectedId(null);
+  };
 
   // Still asking the server: draw the frame, not an empty state that is about to be wrong.
   if (!book) return <div className="phone" aria-busy="true" />;
 
   return (
-    <div className="phone">
+    <div className="phone" data-pane={showChat ? (drawer ? "details" : "chat") : "list"}>
       <section className="phone__list" aria-label="Customer phones">
         <header className="phone__list-head">
           <AppTile logo={app.logo} size="sm" glyph={13} />
@@ -59,13 +67,17 @@ export function Phone({ app }: { app: AppDef }) {
             <Plus size={18} />
           </button>
         </header>
+        {mobile && <Link className="link phone__requests" to={`/services/${app.id}?view=requests`}>See {app.name}’s requests</Link>}
 
         {adding && (
           <AddPhone
             app={app}
             onDone={(id) => {
               setAdding(false);
-              if (id) setSelectedId(id);
+              if (id) {
+                if (mobile) setDrawer(false);
+                setSelectedId(id);
+              }
             }}
           />
         )}
@@ -95,9 +107,10 @@ export function Phone({ app }: { app: AppDef }) {
             return (
               <li key={p.id}>
                 <button
-                  className={`contact${current?.id === p.id ? " is-selected" : ""}${p.unread ? " is-unread" : ""}`}
+                  className={`contact${current?.id === p.id && (!mobile || showChat) ? " is-selected" : ""}${p.unread ? " is-unread" : ""}`}
                   onClick={() => {
                     setSelectedId(p.id);
+                    if (mobile) setDrawer(false);
                     actions.markRead(app.id, p.id);
                   }}
                 >
@@ -120,12 +133,16 @@ export function Phone({ app }: { app: AppDef }) {
         </ul>
       </section>
 
-      {current ? (
-        <Conversation key={current.id} phone={current} app={app} business={book.businessNumber} now={now} drawerOpen={drawer} onDrawer={() => setDrawer((v) => !v)} />
-      ) : (
-        <div className="chat chat--empty">Add a phone to start texting as a customer.</div>
+      {current && (!mobile || showChat) && (
+        <Conversation
+          key={current.id} phone={current} app={app} business={book.businessNumber} now={now}
+          drawerOpen={drawer} onDrawer={() => setDrawer((v) => !v)} onBack={mobile ? backToPhones : undefined}
+        />
       )}
-      {current && <Details key={`d-${current.id}`} phone={current} app={app} open={drawer} />}
+      {!current && !mobile && <div className="chat chat--empty">Add a phone to start texting as a customer.</div>}
+      {current && (!mobile || (showChat && drawer)) && (
+        <Details key={`d-${current.id}`} phone={current} app={app} open={drawer} onBack={mobile ? () => setDrawer(false) : undefined} />
+      )}
     </div>
   );
 }
@@ -185,7 +202,7 @@ function cluster(messages: PhoneMessage[], now: number): Cluster[] {
 /** The number your app texts from, as the server names it: "(555) 010-0100" as it is, "+15550100100" formatted. */
 const businessDisplay = (n: string) => (/^\+\d+$/.test(n) ? formatPhone(n) : n);
 
-function Conversation({ phone, app, business: businessNumber, now, drawerOpen, onDrawer }: { phone: PhoneT; app: AppDef; business: string; now: number; drawerOpen: boolean; onDrawer: () => void }) {
+function Conversation({ phone, app, business: businessNumber, now, drawerOpen, onDrawer, onBack }: { phone: PhoneT; app: AppDef; business: string; now: number; drawerOpen: boolean; onDrawer: () => void; onBack?: () => void }) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const clusters = useMemo(() => cluster(phone.messages, now), [phone.messages, now]);
@@ -203,6 +220,7 @@ function Conversation({ phone, app, business: businessNumber, now, drawerOpen, o
 
   return (
     <section className="chat" aria-label={`Conversation with ${phone.name}`}>
+      {onBack && <PaneBack label="Phones" active={!drawerOpen} onBack={onBack} />}
       <header className="chat__head">
         <Avatar name={phone.name} tint={phone.tint} size={33} />
         <div className="chat__who">
@@ -299,7 +317,7 @@ const OUTCOMES: Array<{ id: TextOutcome; title: string; sub: string }> = [
   { id: "never", title: "Never arrives", sub: "Stays on sending" },
 ];
 
-function Details({ phone, app, open }: { phone: PhoneT; app: AppDef; open: boolean }) {
+function Details({ phone, app, open, onBack }: { phone: PhoneT; app: AppDef; open: boolean; onBack?: () => void }) {
   const target = useStore((s) => s.sandboxes.find((b) => b.id === s.activeSandbox)?.webhookTargets[app.id] ?? "");
   const webhookPath = (() => {
     try {
@@ -321,6 +339,7 @@ function Details({ phone, app, open }: { phone: PhoneT; app: AppDef; open: boole
 
   return (
     <aside className={`details${open ? " is-open" : ""}`} id="phone-details" aria-label="This phone">
+      {onBack && <PaneBack label="Conversation" active onBack={onBack} />}
       <div className="details__who">
         <Avatar name={phone.name} tint={phone.tint} size={56} />
         {renaming ? (

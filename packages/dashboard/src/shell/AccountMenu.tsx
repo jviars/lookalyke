@@ -51,7 +51,7 @@ function Item({ icon, children, value, onSelect, asChild }: { icon: ReactNode; c
  * closes it, Escape closes the submenu first and then the menu, a click outside closes both, and only one
  * submenu is open at a time. It floats over the page; nothing underneath moves.
  */
-export function AccountMenu({ collapsed, children }: { collapsed: boolean; children: ReactNode }) {
+export function AccountMenu({ collapsed, mobile = false, children }: { collapsed: boolean; mobile?: boolean; children: ReactNode }) {
   const session = useStore((s) => s.session);
   const people = useStore((s) => s.people);
   const sandboxes = useStore((s) => s.sandboxes);
@@ -81,8 +81,8 @@ export function AccountMenu({ collapsed, children }: { collapsed: boolean; child
         <DM.Portal>
           <DM.Content
             className={`am${collapsed ? " am--rail" : ""}`}
-            side={collapsed ? "right" : "top"}
-            align={collapsed ? "end" : "start"}
+            side={mobile ? "bottom" : collapsed ? "right" : "top"}
+            align={mobile || collapsed ? "end" : "start"}
             sideOffset={collapsed ? 12 : 10.4}
             alignOffset={collapsed ? -2 : 0}
             collisionPadding={8}
@@ -218,7 +218,7 @@ export function AccountMenu({ collapsed, children }: { collapsed: boolean; child
                 </Item>
               </>
             )}
-            <p className="am__version">Lookalyke v{VERSION} · open source</p>
+            <p className="am__version">Lookalyke v{VERSION}</p>
           </DM.Content>
         </DM.Portal>
       </DM.Root>

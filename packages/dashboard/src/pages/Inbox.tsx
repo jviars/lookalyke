@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
 import { AppActions } from "../components/Connect";
+import { PaneBack } from "../components/PaneBack";
 import { actions, useStore } from "../data/store";
 import type { AppDef } from "../data/types";
 import { clockTime, dayHeading } from "../lib/format";
 import { useNow } from "../lib/useNow";
+import { useMobileLayout } from "../lib/useMobileLayout";
 
 type View = "html" | "text" | "source";
 
@@ -13,6 +15,7 @@ type View = "html" | "text" | "source";
  * in a sandboxed frame: no scripts, no navigation, nothing leaves the page.
  */
 export function Inbox({ app }: { app: AppDef }) {
+  const mobile = useMobileLayout();
   const all = useStore((s) => s.emails);
   const loaded = useStore((s) => !!s.loaded[`inbox:${app.id}`]);
   const emails = useMemo(() => all.filter((m) => m.appId === app.id), [all, app.id]);
@@ -26,9 +29,10 @@ export function Inbox({ app }: { app: AppDef }) {
 
   const list = emails.filter((m) => !query.trim() || `${m.subject} ${m.to} ${m.from}`.toLowerCase().includes(query.trim().toLowerCase()));
   const current = list.find((m) => m.id === selected) ?? list[0];
+  const showMessage = !!selected && current?.id === selected;
 
   return (
-    <div className="inbox">
+    <div className="inbox" data-detail={showMessage}>
       <section className="inbox__list" aria-label="Messages">
         <header className="inbox__head">
           <div>
@@ -37,6 +41,7 @@ export function Inbox({ app }: { app: AppDef }) {
               {emails.length} {emails.length === 1 ? "email" : "emails"} · <Link to={`/services/${app.id}`}>See requests</Link>
             </p>
           </div>
+          {mobile && !showMessage && <AppActions app={app} />}
         </header>
         <label className="input inbox__search">
           <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find an email" aria-label="Find an email" />
@@ -44,7 +49,7 @@ export function Inbox({ app }: { app: AppDef }) {
         <ul>
           {list.map((m) => (
             <li key={m.id}>
-              <button className={`mail${current?.id === m.id ? " is-selected" : ""}`} onClick={() => setSelected(m.id)}>
+              <button className={`mail${current?.id === m.id && (!mobile || showMessage) ? " is-selected" : ""}`} onClick={() => setSelected(m.id)}>
                 <span className="mail__top">
                   <span className="mail__to">{m.to}</span>
                   <span className="mail__time">{dayHeading(m.at, now) === "Today" ? clockTime(m.at) : dayHeading(m.at, now)}</span>
@@ -59,6 +64,7 @@ export function Inbox({ app }: { app: AppDef }) {
       </section>
 
       <section className="inbox__view" aria-label="Message">
+        {mobile && showMessage && <PaneBack label="Messages" active onBack={() => setSelected(null)} />}
         {current ? (
           <>
             <header className="inbox__meta">

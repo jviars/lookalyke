@@ -52,7 +52,7 @@ export function Apps() {
       <header className="apps__head">
         <div>
           <h1 className="page__title">Apps</h1>
-          <p className="page__lede">Turn on the fake services your app talks to. Each one gets its own address on this Lookalyke and shows up in the sidebar.</p>
+          <p className="page__lede">Turn on the fake services your app talks to. Each one gets its own address on this Lookalyke and appears under Services.</p>
         </div>
         <div className="apps__tools">
           <label className="input apps__search">
@@ -113,7 +113,7 @@ export function Apps() {
             {visible.length === 0 ? (
               <div className="empty">
                 <p className="empty__title">{tab === "on" ? "Nothing is turned on" : "No apps match"}</p>
-                <p className="empty__body">{tab === "on" ? "Turn an app on from Discover and it shows up in the sidebar." : "Try a different word or category."}</p>
+                <p className="empty__body">{tab === "on" ? "Turn an app on from Discover to add it to Services." : "Try a different word or category."}</p>
               </div>
             ) : (
               <ul className="app-grid">
