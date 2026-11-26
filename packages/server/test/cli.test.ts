@@ -168,6 +168,7 @@ describe("start flags", () => {
   it("turns sign-in on when the address people use isn't this machine (a proxy reaches us from 127.0.0.1)", () => {
     expect(opts(["--public-url", "https://my-laptop.tailnet.ts.net"]).requireSignIn).toBe(true);
     expect(opts([], { LOOKALYKE_PUBLIC_URL: "https://lk.example.com" }).requireSignIn).toBe(true);
+    expect(opts([], { RAILWAY_PUBLIC_DOMAIN: "lookalyke.up.railway.app" }).requireSignIn).toBe(true);
     // Unless you said otherwise, in either place.
     expect(opts(["--public-url", "https://lk.example.com", "--no-sign-in"]).requireSignIn).toBe(false);
     expect(opts(["--public-url", "https://lk.example.com"], { LOOKALYKE_REQUIRE_SIGN_IN: "0" })).not.toHaveProperty("requireSignIn");

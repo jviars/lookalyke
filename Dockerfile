@@ -51,7 +51,8 @@ RUN chmod +x /app/dist/cli.js \
  && mkdir -p /data \
  && chown node:node /data
 
-VOLUME /data
+# Mount a persistent volume at /data (-v lookalyke:/data for self-hosting, or a Railway Volume on Railway;
+# Railway rejects Dockerfiles that declare VOLUME directly).
 EXPOSE 4100
 
 # Sign-in is on by default at 0.0.0.0, so the first visit creates the owner account. The health route needs no sign-in.

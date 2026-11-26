@@ -46,12 +46,13 @@ export function resolveConfig(input: Partial<ServerConfig> = {}): ServerConfig {
   const requireSignIn = input.requireSignIn ?? (env.LOOKALYKE_REQUIRE_SIGN_IN ? env.LOOKALYKE_REQUIRE_SIGN_IN !== "0" : !loopback);
   const memory = input.memory ?? false;
   const list = (v: string | undefined) => (v ? v.split(",").map((s) => s.trim()).filter(Boolean) : []);
+  const railwayUrl = env.RAILWAY_PUBLIC_DOMAIN ? `https://${env.RAILWAY_PUBLIC_DOMAIN}` : null;
   return {
     dataDir: memory ? ":memory:" : path.resolve(input.dataDir ?? env.LOOKALYKE_DATA ?? (env.RAILWAY_VOLUME_MOUNT_PATH ?? "./.lookalyke")),
     memory,
     host,
     port,
-    publicUrl: (input.publicUrl ?? env.LOOKALYKE_PUBLIC_URL ?? null)?.replace(/\/+$/, "") ?? null,
+    publicUrl: (input.publicUrl ?? env.LOOKALYKE_PUBLIC_URL ?? railwayUrl)?.replace(/\/+$/, "") ?? null,
     requireSignIn,
     allowedWebhookHosts: input.allowedWebhookHosts ?? list(env.LOOKALYKE_ALLOWED_WEBHOOK_HOSTS),
     autoCreateSandboxes: input.autoCreateSandboxes ?? env.LOOKALYKE_AUTO_SANDBOXES === "1",

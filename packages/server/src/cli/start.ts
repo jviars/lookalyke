@@ -73,7 +73,8 @@ export function buildStartOptions(p: Parsed, io: Pick<Io, "env" | "cwd">): Start
   if (f["no-sign-in"] === true) opts.requireSignIn = false;
   // A proxy in front (tailscale serve, a reverse proxy) reaches this copy from 127.0.0.1, so every visitor would look
   // like someone on this machine. When the address people use isn't this machine's, sign-in is on unless you say not.
-  const shared = opts.publicUrl ?? io.env.LOOKALYKE_PUBLIC_URL;
+  const railwayUrl = io.env.RAILWAY_PUBLIC_DOMAIN ? `https://${io.env.RAILWAY_PUBLIC_DOMAIN}` : undefined;
+  const shared = opts.publicUrl ?? io.env.LOOKALYKE_PUBLIC_URL ?? railwayUrl;
   if (opts.requireSignIn === undefined && io.env.LOOKALYKE_REQUIRE_SIGN_IN === undefined && shared && !isLoopbackUrl(shared)) opts.requireSignIn = true;
   if (f["auto-sandboxes"] === true) opts.autoCreateSandboxes = true;
   if (f.quiet === true) opts.quiet = true;
