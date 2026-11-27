@@ -66,6 +66,20 @@ export interface QWebhook {
   updatedAt: number;
 }
 
+/** A webhook made through Quo's current API (POST /webhooks, 2026-03-30): numeric id, `whsec_` key, Standard Webhooks signatures. */
+export interface QHook {
+  id: string;
+  label: string | null;
+  status: "enabled" | "disabled";
+  url: string;
+  /** `whsec_` and a base64 key, as Quo hands it out. */
+  key: string;
+  events: string[];
+  resourceIds: string[];
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface QuoState extends PhoneState {
   /** Set once the account's first-use records exist (they need the sandbox's keys to get their ids). */
   booted: boolean;
@@ -73,12 +87,15 @@ export interface QuoState extends PhoneState {
   messages: QMsg[];
   contacts: QContact[];
   webhooks: QWebhook[];
+  /** Webhooks made through the current API; `webhooks` holds the legacy v1 ones. */
+  hooks: QHook[];
 }
 
-export const freshState = (): QuoState => ({ ...emptyPhones(), booted: false, createdAt: 0, messages: [], contacts: [], webhooks: [] });
+export const freshState = (): QuoState => ({ ...emptyPhones(), booted: false, createdAt: 0, messages: [], contacts: [], webhooks: [], hooks: [] });
 
 export function boot(lk: Lk<QuoState>) {
   const st = lk.state;
+  st.hooks ??= []; // a sandbox saved before the current API was added
   if (st.booted) return;
   st.booted = true;
   st.createdAt = lk.now();

@@ -25,8 +25,11 @@ import {
   type Step,
   type TextStatus,
 } from "../twilio/phones.js";
-import { BUSINESS_E164, boot, conversationId, numberId, userId, type QMedia, type QMsg, type QuoState, type QWebhook } from "./state.js";
+import { BUSINESS_E164, boot, conversationId, numberId, orgId, userId, type QHook, type QMedia, type QMsg, type QuoState, type QWebhook } from "./state.js";
 import { badRequest, clip, E164, fieldError, iso, listParam, pageOf, quoError, stableId, type FieldError } from "./util.js";
+
+/** The current API version (Quo-Api-Version), and the one its webhooks are pinned to. */
+export const QUO_VERSION = "2026-03-30";
 
 const WHERE_TO_CHANGE = { linkLabel: "Change on the customer's phone", to: "/services/quo" };
 const MAX_TEXT = 1600;
@@ -87,13 +90,58 @@ export function registeredFor(lk: Lk<QuoState>, type: string, phoneNumberId: str
   return lk.state.webhooks.filter((w) => w.kind === "messages" && w.status === "enabled" && w.events.includes(type) && (w.resourceIds.includes("*") || w.resourceIds.includes(phoneNumberId)));
 }
 
-/** Is anyone listening for this event: the sandbox's address, or a webhook your app registered? */
-export const hasListener = (lk: Lk<QuoState>, type: string) => !!lk.webhookTarget() || registeredFor(lk, type, numberId(lk)).length > 0;
+/** The webhooks your app made with the current API's POST /webhooks that want this event. */
+export function hooksFor(lk: Lk<QuoState>, type: string, phoneNumberId: string): QHook[] {
+  return lk.state.hooks.filter((w) => w.status === "enabled" && w.events.includes(type) && (w.resourceIds.includes("*") || w.resourceIds.includes(phoneNumberId)));
+}
 
-/** Send the event to the sandbox's address and to every webhook that asked for it, each signed with its own key. */
+/** The current API's event (2026-03-30): { id, apiVersion, createdAt, type, data: { resource, context, links } }. */
+export function currentEventBody(lk: Lk<QuoState>, type: string, m: QMsg) {
+  const failed = m.status === "undelivered";
+  return {
+    id: `EV${randomHex(32)}`,
+    apiVersion: QUO_VERSION,
+    createdAt: iso(lk.now()),
+    type,
+    data: {
+      resource: {
+        id: m.id,
+        direction: m.direction,
+        text: m.text,
+        ...(failed ? {} : { media: m.media.map(media) }),
+        status: m.status,
+        ...(failed ? { errorCode: "30003" } : {}),
+        createdAt: iso(m.createdAt),
+      },
+      context: {
+        orgId: orgId(lk),
+        phoneNumberId: m.phoneNumberId,
+        conversationId: m.conversationId,
+        userId: m.userId ?? userId(lk),
+        contacts: { ids: [], lookupStatus: "none" },
+        senderIdentifier: m.from,
+        recipientIdentifiers: m.to,
+      },
+      links: { quo: null },
+    },
+  };
+}
+
+/** Is anyone listening for this event: the sandbox's address, or a webhook your app registered (either API)? */
+export const hasListener = (lk: Lk<QuoState>, type: string) => !!lk.webhookTarget() || registeredFor(lk, type, numberId(lk)).length > 0 || hooksFor(lk, type, numberId(lk)).length > 0;
+
+/**
+ * Send the event to the sandbox's address and every legacy webhook that asked for it (v1 shape, openphone-signature),
+ * and to every current-API webhook that asked for it (2026-03-30 shape, Standard Webhooks signature), each with its own key.
+ * The current API names an undelivered text message.undelivered; v1 tells it with message.delivered.
+ */
 function fire(lk: Lk<QuoState>, type: "message.received" | "message.delivered", m: QMsg, sentence: string) {
   const targets = registeredFor(lk, type, m.phoneNumberId).map((w) => ({ url: w.url, secret: w.key }));
-  return lk.emit({ type, payload: eventBody(lk, type, m), sentence, targets });
+  const legacy = lk.emit({ type, payload: eventBody(lk, type, m), sentence, targets });
+  const now = type === "message.delivered" && m.status === "undelivered" ? "message.undelivered" : type;
+  const hooks = hooksFor(lk, now, m.phoneNumberId).map((w) => ({ url: w.url, secret: w.key }));
+  if (!hooks.length) return legacy;
+  return [...legacy, ...lk.emit({ type: now, payload: currentEventBody(lk, now, m), sentence, targets: hooks, onlyTargets: true })];
 }
 
 /* ---------------------------------------------------------------------------------------------------------------- */
@@ -202,8 +250,84 @@ export function recordSeeded(lk: Lk<QuoState>, phone: PhoneRec, conv: ConvMessag
 /* routes                                                                                                           */
 /* ---------------------------------------------------------------------------------------------------------------- */
 
-/** A refused text: Quo's error, and a sentence that says why in plain words. */
-function refuse(lk: Lk<QuoState>, res: Response, sentence: string, why?: { text: string }): Response {
+/** A text Quo turned down, said once: each API version turns it into its own error body (`current` is the 2026-03-30 wording). */
+export interface Refusal {
+  status: number;
+  message: string;
+  current: string;
+  code?: string;
+  title?: string;
+  sentence: string;
+  why?: { text: string };
+}
+
+/** Everything after the body checks, for both API versions: Quo's refusals, then the text itself (queued, on its way). */
+export function sendText(lk: Lk<QuoState>, input: { from: string; to: string[]; text: string; userId?: unknown }): { refusal: Refusal } | { m: QMsg } {
+  const st = lk.state;
+  // The number it comes from has to be this account's business number.
+  const from = input.from;
+  if (from !== numberId(lk) && from !== BUSINESS_E164) {
+    return { refusal: { status: 404, message: `Phone number ${from} was not found.`, current: `Phone number ${from} was not found.`, sentence: `Quo refused a text from ${from}: that isn't a number on this account` } };
+  }
+  const list = [...new Set(input.to)];
+  const shown = list.map(displayNumber).join(", ");
+  const bad = list.find((x) => toE164(x) !== x || x === BUSINESS_E164);
+  if (bad) return { refusal: { status: 400, message: `The phone number ${bad} is not a valid recipient.`, current: "At least one recipient in `to` is invalid", code: "0202400", title: "Invalid `to` Phone Number", sentence: `Quo refused a text to ${bad}: that is not a number it can text` } };
+  const abroad = list.find((x) => !x.startsWith("+1"));
+  if (abroad) return { refusal: { status: 403, message: `Messaging ${abroad} is not allowed: this workspace can only text numbers in the US and Canada.`, current: "International messaging is not enabled for the sender phone number", code: "0203403", title: "International Messaging Not Allowed", sentence: `Quo refused a text to ${abroad}: it is outside the US and Canada` } };
+
+  const phones = list.map((n) => ensurePhone(st, n));
+  const blocked = phones.find((p) => p.optedOut);
+  if (blocked) {
+    return {
+      refusal: {
+        status: 400,
+        message: `${displayNumber(blocked.number)} has opted out of receiving messages.`,
+        current: "User has opted out of receiving messages",
+        code: "0201400",
+        title: "User Opted Out",
+        sentence: `Quo refused a text to ${displayNumber(blocked.number)}: that person replied STOP`,
+        why: { text: `${displayNumber(blocked.number)} replied STOP, so Quo won't text that number until they reply START.` },
+      },
+    };
+  }
+
+  const outcomes = phones.map(takeOutcome);
+  const outcome = worstOutcome(outcomes);
+  const now = lk.now();
+  const text = input.text;
+  const m: QMsg = {
+    id: `AC${randomHex(32)}`,
+    to: list,
+    from: BUSINESS_E164,
+    text,
+    phoneNumberId: numberId(lk),
+    conversationId: conversationId(lk, list),
+    direction: "outgoing",
+    userId: typeof input.userId === "string" && /^US/.test(input.userId) ? input.userId : userId(lk),
+    status: "queued",
+    createdAt: now,
+    updatedAt: now,
+    media: [],
+    steps: planFor(outcome, now),
+    plan: outcome,
+  };
+  st.messages.push(m);
+  for (const p of phones) addAppText(st, p, { text, at: now, status: "queued", ref: m.id });
+  schedule(lk, m);
+
+  const note: Note = { sentence: `Texted ${shown}: \u201c${clip(text)}\u201d`, title: list.length === 1 ? `Text ${shown}` : `Text ${displayNumber(list[0]!)} and ${list.length - 1} more`, tag: "texts" };
+  if (outcome !== "delivered") {
+    const culprit = phones[outcomes.indexOf(outcome)]!;
+    note.why = { text: `${shortName(culprit)}'s phone was set so the next text ${outcome === "fails" ? "fails" : "never arrives"}.`, ...WHERE_TO_CHANGE };
+    note.attention = true;
+  }
+  lk.note(note);
+  return { m };
+}
+
+/** A refused text: the error, and a sentence that says why in plain words. */
+export function refuse(lk: Lk<QuoState>, res: Response, sentence: string, why?: { text: string }): Response {
   lk.note({ sentence, title: "Text refused", ...(why ? { why: { ...why, ...WHERE_TO_CHANGE }, attention: true } : {}) });
   return res;
 }
@@ -213,7 +337,6 @@ export function mountMessages(app: FakeApp) {
   app.post("/v1/messages", async (c) => {
     const lk = lkOf<QuoState>(c);
     prep(lk);
-    const st = lk.state;
     const b = await readBody(c);
 
     const errors: FieldError[] = [];
@@ -236,58 +359,12 @@ export function mountMessages(app: FakeApp) {
       });
     if (errors.length) return refuse(lk, badRequest("Invalid body", errors), `Quo refused a text because ${errors[0]!.path.slice(1)} was missing or wrong`);
 
-    // The number it comes from has to be this account's business number.
-    const from = fromRaw as string;
-    if (from !== numberId(lk) && from !== BUSINESS_E164) {
-      return refuse(lk, quoError(404, `Phone number ${from} was not found.`), `Quo refused a text from ${from}: that isn't a number on this account`);
+    const sent = sendText(lk, { from: fromRaw as string, to: toRaw as string[], text: content as string, userId: b.userId });
+    if ("refusal" in sent) {
+      const r = sent.refusal;
+      return refuse(lk, quoError(r.status, r.message, { code: r.code, title: r.title }), r.sentence, r.why);
     }
-    const list = [...new Set(toRaw as string[])];
-    const shown = list.map(displayNumber).join(", ");
-    const bad = list.find((x) => toE164(x) !== x || x === BUSINESS_E164);
-    if (bad) return refuse(lk, quoError(400, `The phone number ${bad} is not a valid recipient.`, { code: "0202400", title: "Invalid `to` Phone Number" }), `Quo refused a text to ${bad}: that is not a number it can text`);
-    const abroad = list.find((x) => !x.startsWith("+1"));
-    if (abroad) return refuse(lk, quoError(403, `Messaging ${abroad} is not allowed: this workspace can only text numbers in the US and Canada.`, { code: "0203403", title: "International Messaging Not Allowed" }), `Quo refused a text to ${abroad}: it is outside the US and Canada`);
-
-    const phones = list.map((n) => ensurePhone(st, n));
-    const blocked = phones.find((p) => p.optedOut);
-    if (blocked) {
-      return refuse(lk, quoError(400, `${displayNumber(blocked.number)} has opted out of receiving messages.`, { code: "0201400", title: "User Opted Out" }), `Quo refused a text to ${displayNumber(blocked.number)}: that person replied STOP`, {
-        text: `${displayNumber(blocked.number)} replied STOP, so Quo won't text that number until they reply START.`,
-      });
-    }
-
-    const outcomes = phones.map(takeOutcome);
-    const outcome = worstOutcome(outcomes);
-    const now = lk.now();
-    const text = content as string;
-    const m: QMsg = {
-      id: `AC${randomHex(32)}`,
-      to: list,
-      from: BUSINESS_E164,
-      text,
-      phoneNumberId: numberId(lk),
-      conversationId: conversationId(lk, list),
-      direction: "outgoing",
-      userId: typeof b.userId === "string" && /^US/.test(b.userId) ? b.userId : userId(lk),
-      status: "queued",
-      createdAt: now,
-      updatedAt: now,
-      media: [],
-      steps: planFor(outcome, now),
-      plan: outcome,
-    };
-    st.messages.push(m);
-    for (const p of phones) addAppText(st, p, { text, at: now, status: "queued", ref: m.id });
-    schedule(lk, m);
-
-    const note: Note = { sentence: `Texted ${shown}: \u201c${clip(text)}\u201d`, title: list.length === 1 ? `Text ${shown}` : `Text ${displayNumber(list[0]!)} and ${list.length - 1} more`, tag: "texts" };
-    if (outcome !== "delivered") {
-      const culprit = phones[outcomes.indexOf(outcome)]!;
-      note.why = { text: `${shortName(culprit)}'s phone was set so the next text ${outcome === "fails" ? "fails" : "never arrives"}.`, ...WHERE_TO_CHANGE };
-      note.attention = true;
-    }
-    lk.note(note);
-    return json({ data: formatMessage(m) }, 202);
+    return json({ data: formatMessage(sent.m) }, 202);
   });
 
   /* ---- list the texts with someone ---- */

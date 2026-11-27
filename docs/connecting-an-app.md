@@ -67,7 +67,7 @@ These are the ways that are covered by this repository's tests. Each app's `note
 | --- | --- | --- |
 | **Stripe** | stripe-node has no path setting, so it needs a small `httpClient` (below). Other Stripe libraries (python, ruby, go, php) take a base address: `<address>/stripe`. curl: `curl -u <key>: <address>/stripe/v1/customers`. | secret key as the API key; public key as the publishable key |
 | **Twilio** | The SDK has no base address, so give it a small `httpClient` (below) that sends `api.twilio.com`, `verify.twilio.com` and `lookups.twilio.com` to `<address>/twilio`. | Account SID from `lookalyke env twilio` (starts `AC`); the secret key is the Auth Token |
-| **Quo** | Base address `<address>/quo` (the real one is `api.quo.com`). | secret key, sent bare in `Authorization` (no `Bearer`) |
+| **Quo** | Base address `<address>/quo` (the real one is `api.quo.com`). Both of Quo's APIs answer: the current one with `Quo-Api-Version: 2026-03-30` (webhooks from `POST /webhooks`, signed Standard Webhooks style), and the legacy `/v1/...`. | secret key, sent bare in `Authorization` (no `Bearer`) |
 | **Resend** | `RESEND_BASE_URL=<address>/resend`, or `new Resend(key, { baseUrl: "<address>/resend" })`. | secret key as the API key |
 | **OpenAI** | `new OpenAI({ apiKey, baseURL: "<address>/openai/v1" })`, or `OPENAI_BASE_URL`. | secret key |
 | **Anthropic** | `new Anthropic({ apiKey, baseURL: "<address>/anthropic" })`, or `ANTHROPIC_BASE_URL`. | secret key |

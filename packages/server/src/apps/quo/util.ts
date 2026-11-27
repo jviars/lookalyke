@@ -51,6 +51,32 @@ export const badRequest = (message: string, errors: FieldError[] = []) => quoErr
 
 export const fieldError = (path: string, message: string, type = "string", value?: unknown): FieldError => ({ path, message, ...(value !== undefined ? { value } : {}), schema: { type } });
 
+/**
+ * The current API's error body (Quo-Api-Version 2026-03-30): { title, message, docs, errors? }. No `code` or `status`:
+ * the title names Quo's refusals ("User Opted Out").
+ */
+export function currentError(status: number, message: string, o: { title?: string; errors?: FieldError[] } = {}): Response {
+  const body: Record<string, unknown> = { title: o.title ?? TITLES[status] ?? "Error", message, docs: DOCS };
+  if (o.errors?.length) body.errors = o.errors;
+  return json(body, status);
+}
+
+/** The current API's pages: `limit` 1 to 50 (10 by default) and `after`, the last page's `nextCursor`. Answers { data, nextCursor }. */
+export function cursorPage<T>(items: T[], q: URLSearchParams, format: (x: T) => unknown): { ok: true; body: Record<string, unknown> } | { ok: false; res: Response } {
+  const raw = q.get("limit");
+  const limit = raw === null || raw === "" ? 10 : Number(raw);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 50) return { ok: false, res: currentError(400, "Validation failed for 1 field.", { errors: [fieldError("/query/limit", "must be between 1 and 50", "integer", raw)] }) };
+  let offset = 0;
+  const after = q.get("after");
+  if (after) {
+    const decoded = Buffer.from(after, "base64url").toString("utf8");
+    if (!/^o:\d+$/.test(decoded)) return { ok: false, res: currentError(400, "Validation failed for 1 field.", { errors: [fieldError("/query/after", "is not a cursor this list gave out", "string", after)] }) };
+    offset = Number(decoded.slice(2));
+  }
+  const next = offset + limit < items.length ? Buffer.from(`o:${offset + limit}`).toString("base64url") : null;
+  return { ok: true, body: { data: items.slice(offset, offset + limit).map(format), nextCursor: next } };
+}
+
 /* ---------- ids and dates ---------- */
 
 export const iso = (ms: number) => new Date(ms).toISOString();

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Quo answers its current API (`Quo-Api-Version: 2026-03-30`) next to the legacy v1, on the same account and texts:
+  phone numbers and their members, users, sending and listing texts, calls (an empty list), and webhooks made with
+  `POST /webhooks` (change, rotate, test, delete). Those webhooks get 2026-03-30 events, including
+  `message.undelivered`, signed Standard Webhooks style so `svix` verifies them. Built from Quo's published OpenAPI
+  spec for that version.
+
 ## 0.1.0
 
 The first release of Lookalyke provides 21 stateful service emulators for development and integration tests.

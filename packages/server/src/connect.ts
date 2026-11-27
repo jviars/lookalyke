@@ -94,7 +94,7 @@ const CONNECT: Record<string, ConnectDef> = {
       F.text("number", "Business number", { env: "QUO_PHONE_NUMBER", hint: "Your app texts from this number", value: () => "+15550100100" }),
       F.webhooks("quo", "Webhooks go to", "Customer texts arrive here"),
     ],
-    tryIt: (s) => `curl ${s.appUrl}/v1/phone-numbers \\\n  -H "Authorization: ${s.sandbox.secretKey}"`,
+    tryIt: (s) => `curl ${s.appUrl}/phone-numbers \\\n  -H "Authorization: ${s.sandbox.secretKey}" \\\n  -H "Quo-Api-Version: 2026-03-30"`,
     tryNote: "Run this from where your app runs. Your business number back means the address and key work.",
   },
   resend: {

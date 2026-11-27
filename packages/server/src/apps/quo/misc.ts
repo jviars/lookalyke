@@ -7,11 +7,11 @@ import { BUSINESS_DISPLAY, BUSINESS_E164, groupId, numberId, orgId, userId, type
 import { badRequest, E164, fieldError, isHttpUrl, iso, listParam, pageOf, quoError, type FieldError } from "./util.js";
 import { prep } from "./messages.js";
 
-const NUMBER_NAME = "Maple Crew";
+export const NUMBER_NAME = "Maple Crew";
 
 /* ---------- the account's user and number ---------- */
 
-function formatUser(lk: Lk<QuoState>) {
+export function formatUser(lk: Lk<QuoState>) {
   return {
     id: userId(lk),
     email: "crew@example.com",
