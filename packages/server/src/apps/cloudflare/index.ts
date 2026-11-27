@@ -166,7 +166,9 @@ export default defineApp<S>({
       id: lk.state.accountId,
       name: ACCOUNT_NAME,
       type: "standard",
-      settings: { enforce_twofactor: false, access_approval_expiry: null, abuse_contact_email: null, use_account_custom_ns_by_default: false },
+      // What the API description lists today. `use_account_custom_ns_by_default` and `default_nameservers` moved to
+      // the DNS settings endpoints (deprecated here March 2025); an abuse contact that isn't set is left out.
+      settings: { enforce_twofactor: false },
       legacy_flags: { enterprise_zone_quota: { maximum: 0, current: 0, available: 0 } },
       created_on: stamp(lk.now() - 400 * 86_400_000),
     });
@@ -249,13 +251,13 @@ export default defineApp<S>({
       const q = Object.fromEntries(new URL(c.req.url).searchParams);
       const sorted = sortRecords(filterRecords(recordsOf(lk.state, zone.id), q), q.order, q.direction);
       const p = paginate(sorted, c, { perPage: 100, min: 1, max: 5_000_000 });
-      return okList(p.items.map((r) => recordView(zone, r)), p);
+      return okList(p.items.map((r) => recordView(r)), p);
     })));
 
     app.post(`${V}/zones/:zone/dns_records`, guard(withZone(async (c, lk, zone) => {
       const rec = addRecord(lk.state, zone, await bodyOf(c), lk.now());
       lk.note({ sentence: `Added ${article(rec.type)} ${rec.type} record for ${rec.name}`, title: `Add ${rec.type} record` });
-      return ok(recordView(zone, rec));
+      return ok(recordView(rec));
     })));
 
     app.post(`${V}/zones/:zone/dns_records/batch`, guard(withZone(async (c, lk, zone) => {
@@ -272,12 +274,12 @@ export default defineApp<S>({
         // Always in this order, and all or nothing.
         for (const d of b.deletes ?? []) {
           const r = find(d?.id);
-          out.deletes.push(recordView(zone, r));
+          out.deletes.push(recordView(r));
           removeRecord(lk.state, r);
         }
-        for (const p of b.patches ?? []) out.patches.push(recordView(zone, changeRecord(lk.state, zone, find(p?.id), p, "patch", lk.now())));
-        for (const p of b.puts ?? []) out.puts.push(recordView(zone, changeRecord(lk.state, zone, find(p?.id), p, "put", lk.now())));
-        for (const p of b.posts ?? []) out.posts.push(recordView(zone, addRecord(lk.state, zone, p, lk.now())));
+        for (const p of b.patches ?? []) out.patches.push(recordView(changeRecord(lk.state, zone, find(p?.id), p, "patch", lk.now())));
+        for (const p of b.puts ?? []) out.puts.push(recordView(changeRecord(lk.state, zone, find(p?.id), p, "put", lk.now())));
+        for (const p of b.posts ?? []) out.posts.push(recordView(addRecord(lk.state, zone, p, lk.now())));
       } catch (e) {
         lk.state.records = before;
         throw e;
@@ -323,7 +325,7 @@ export default defineApp<S>({
       return rec;
     };
 
-    app.get(`${V}/zones/:zone/dns_records/:record`, guard(withZone((c, lk, zone) => ok(recordView(zone, recordOf(c, lk, zone))))));
+    app.get(`${V}/zones/:zone/dns_records/:record`, guard(withZone((c, lk, zone) => ok(recordView(recordOf(c, lk, zone))))));
 
     for (const method of ["patch", "put"] as const) {
       app[method](`${V}/zones/:zone/dns_records/:record`, guard(withZone(async (c, lk, zone) => {
@@ -331,8 +333,8 @@ export default defineApp<S>({
         const was = `${rec.type} record for ${rec.name}`;
         changeRecord(lk.state, zone, rec, await bodyOf(c), method, lk.now());
         const now = `${rec.type} record for ${rec.name}`;
-        lk.note({ sentence: was === now ? `Changed the ${now} (now ${rec.content})` : `Changed the ${was} into ${article(rec.type)} ${now}`, title: `Change ${rec.type} record` });
-        return ok(recordView(zone, rec));
+        lk.note({ sentence: was === now ? `Changed the ${now} (now ${rec.content})` : `Renamed the ${was} to ${rec.name}`, title: `Change ${rec.type} record` });
+        return ok(recordView(rec));
       })));
     }
 
@@ -447,6 +449,7 @@ export default defineApp<S>({
     "Answers keep Cloudflare's envelope: { result, success, errors, messages } and, for lists, result_info with page, per_page, count, total_count and total_pages. A missing token answers 403 (9106/9107), a wrong one 403 (9109, or 401 1000 on the verify call), a badly formatted Authorization header 400 (6003). Any token-shaped text counts as well-formed here; the real service also wants 40 characters.",
     "Covered: zones (list with filters, add, read, change, remove, activation check), DNS records (list with filters, add, read, change, overwrite, delete, batch, import and export), cache purge, zone settings, accounts, the user, and the token check. Everything else answers 404 with code 10404.",
     "A zone id Lookalyke doesn't know answers 403 \"Authentication error\" (10000) and an id that isn't 32 letters and numbers answers 404 (7003), as at Cloudflare. A missing record is 404 (81044). A CNAME beside an A, AAAA or CNAME is 400 (81053/81054) and an exact copy of a record 400 (81058). Validation problems are 400 with 1004 and the detail in error_chain; the 9xxx detail codes are close to the real ones but not all verified.",
+    "DNS records answer in today's shape: no `zone_id`, `zone_name` or `locked` (Cloudflare removed them in 2024) and an empty `meta`. A PATCH or PUT that would change a record's type is refused with 400, since Cloudflare ended in-place type changes on June 30, 2026; delete and re-create, or send both in one POST /dns_records/batch. Cloudflare's notice gives no error code for this, so the 9002 here is a stand-in.",
     "A new domain starts as pending, like the real one. It becomes active when your app calls PUT /zones/{id}/activation_check (the fake says yes at once), when you press the \"A domain's nameservers are updated\" trigger, or straight away if the activateNewZones setting is on.",
     "Domains sit in the sandbox's single account. Nothing is really served: DNS records, proxying and cache purges are only remembered. Plan, permissions and name servers are made up (two names like `anna.ns.cloudflare.com`). Zone settings keep their values; the list is the common ones.",
   ],

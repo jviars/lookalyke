@@ -17,21 +17,45 @@ export const stableSid = (lk: Lk<any>, prefix: string, seed: string) => `${prefi
 
 const GENERIC_CODES: Record<number, number> = { 400: 20001, 401: 20003, 403: 20003, 404: 20404, 405: 20405, 413: 20413, 429: 20429, 500: 20500, 502: 20502, 503: 20503 };
 
-/** Twilio's own error body: { code, message, more_info, status } (and `detail` on a 401). */
-export function twilioError(status: number, message: string, code?: number, detail?: string): Response {
+/** Twilio's own error body: { code, message, more_info, status } (and `detail` on one of the 401s). */
+export function twilioError(status: number, message: string, code?: number, detail?: string, headers: Record<string, string> = {}): Response {
   const c = code ?? GENERIC_CODES[status] ?? 20000 + status;
-  return json({ code: c, ...(detail ? { detail } : {}), message, more_info: `https://www.twilio.com/docs/errors/${c}`, status }, status);
+  return json({ code: c, ...(detail ? { detail } : {}), message, more_info: `https://www.twilio.com/docs/errors/${c}`, status }, status, headers);
 }
 
-/** Twilio's 401, word for word: "Authenticate", or what it says when no credentials or a wrong user name came. */
-export function authError(kind: "none" | "user" | "token"): Response {
-  const message = kind === "none" ? "Authentication Error - No credentials provided" : kind === "user" ? "Authentication Error - invalid username" : "Authenticate";
-  return twilioError(401, message, 20003, "Your AccountSid or AuthToken was incorrect.");
+/**
+ * Twilio's 401s. Four of them are api.twilio.com's own answers, read from the live API in November 2026; each came
+ * with `WWW-Authenticate: Basic realm="Twilio API"` and `X-Twilio-Error-Code`, and none had a `detail`:
+ *   none   no credentials                         20003 "Authentication Error - No credentials provided"
+ *   user   a user name that is no kind of SID     20003 "Authentication Error - invalid username"
+ *   user   an AC... SID that is nobody's account  20003 "auth account AC... does not exist"
+ *   key    an SK... API key with a wrong secret   70051 "The authorization with Key failed"
+ * `token` (a real account's SID with a wrong Auth Token) is "Authenticate" with a `detail`. That one can't be read
+ * without a real account, so it is the unconfirmed one.
+ */
+export function authError(kind: "none" | "user" | "key" | "token", user?: string): Response {
+  const headers = { "www-authenticate": 'Basic realm="Twilio API"', "x-twilio-error-code": kind === "key" ? "70051" : "20003" };
+  if (kind === "key") return twilioError(401, "The authorization with Key failed", 70051, undefined, headers);
+  if (kind === "none") return twilioError(401, "Authentication Error - No credentials provided", 20003, undefined, headers);
+  if (kind === "user") return twilioError(401, user && /^AC[0-9a-f]{32}$/i.test(user) ? `auth account ${user} does not exist` : "Authentication Error - invalid username", 20003, undefined, headers);
+  return twilioError(401, "Authenticate", 20003, "Your AccountSid or AuthToken was incorrect.", headers);
+}
+
+/** The user name of a request's Basic header, or "" when it has none. */
+export function basicUser(c: FakeContext): string {
+  const m = /^Basic\s+(.+)$/i.exec(c.req.header("authorization") ?? "");
+  if (!m) return "";
+  const decoded = Buffer.from(m[1]!, "base64").toString("utf8");
+  return decoded.slice(0, Math.max(0, decoded.indexOf(":")));
 }
 
 /** What the pipeline answers with for a refused key, a turned-off app, and Break things' Errors mode. */
 export function pipelineError(status: number, message: string, c?: FakeContext): Response {
-  if (status === 401) return authError(c && !c.req.header("authorization") ? "none" : "token");
+  if (status === 401) {
+    if (c && !c.req.header("authorization")) return authError("none");
+    // The password was no sandbox's key. For an API key (an SK... user name) Twilio has an answer of its own.
+    return authError(c && /^SK[0-9a-f]{32}$/i.test(basicUser(c)) ? "key" : "token");
+  }
   return twilioError(status, message);
 }
 

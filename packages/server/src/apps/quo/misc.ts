@@ -37,7 +37,7 @@ function formatNumber(lk: Lk<QuoState>) {
     number: BUSINESS_E164,
     portingStatus: null,
     symbol: null,
-    users: [{ id: u.id, email: u.email, firstName: u.firstName, lastName: u.lastName, role: u.role }],
+    users: [{ id: u.id, email: u.email, firstName: u.firstName, lastName: u.lastName, role: u.role, groupId: groupId(lk) }],
     createdAt: iso(lk.state.createdAt),
     updatedAt: iso(lk.state.createdAt),
     restrictions: { calling: open, messaging: open },
@@ -178,11 +178,11 @@ export function mountMisc(app: FakeApp) {
     const id = c.req.param("id") ?? "";
     if (!/^PN/.test(id)) {
       lk.note({ sentence: "Quo refused to look up a phone number: that isn't a phone number id", title: "Check phone number" });
-      return badRequest("Invalid params", [fieldError("/phoneNumberId", "Expected string to match '^PN(.*)$'", "string", id)]);
+      return badRequest("Invalid params", [fieldError("/phoneNumberId", "Expected string to match '^PN(.*)$'", "string", id)], "phone-numbers");
     }
     if (id !== numberId(lk)) {
       lk.note({ sentence: "Looked up a phone number that isn't on the account", title: "Check phone number", attention: true });
-      return quoError(404, `Phone number ${id} was not found.`);
+      return quoError(404, `Phone number ${id} was not found.`, { family: "phone-numbers" });
     }
     lk.note({ sentence: `Looked at the business number ${BUSINESS_DISPLAY}`, title: `Check ${BUSINESS_DISPLAY}` });
     return json({ data: formatNumber(lk) });
@@ -192,7 +192,7 @@ export function mountMisc(app: FakeApp) {
   app.get("/v1/users", (c) => {
     const lk = lkOf<QuoState>(c);
     prep(lk);
-    const page = pageOf([formatUser(lk)], new URL(c.req.url).searchParams, (x) => x);
+    const page = pageOf([formatUser(lk)], new URL(c.req.url).searchParams, (x) => x, { family: "users", most: 50 });
     if (!page.ok) return page.res;
     lk.note({ sentence: "Listed the people on the Quo account", title: "List users" });
     return json(page.body);
@@ -203,7 +203,7 @@ export function mountMisc(app: FakeApp) {
     prep(lk);
     if (c.req.param("id") !== userId(lk)) {
       lk.note({ sentence: "Looked up a person who isn't on the Quo account", title: "Check user", attention: true });
-      return quoError(404, `User ${c.req.param("id")} was not found.`);
+      return quoError(404, `User ${c.req.param("id")} was not found.`, { family: "users" });
     }
     lk.note({ sentence: "Looked at the owner of the Quo account", title: "Check user" });
     return json({ data: formatUser(lk) });
@@ -217,12 +217,12 @@ export function mountMisc(app: FakeApp) {
     const input = readContact(await readBody(c), errors, false);
     if (errors.length) {
       lk.note({ sentence: `Quo refused to save a contact: ${errors[0]!.path.slice(1)} was missing or wrong`, title: "Save contact", attention: true });
-      return badRequest("Invalid body", errors);
+      return badRequest("Invalid body", errors, "contacts");
     }
     const source = input.source === undefined ? "public-api" : input.source;
     if (input.externalId && lk.state.contacts.some((x) => x.externalId === input.externalId && x.source === source)) {
       lk.note({ sentence: `Quo refused to save a contact: one with that externalId already exists`, title: "Save contact", attention: true });
-      return quoError(409, "A contact with this externalId and source already exists.");
+      return quoError(409, "A contact with this externalId and source already exists.", { family: "contacts" });
     }
     const now = lk.now();
     const df = input.defaultFields ?? {};
@@ -253,7 +253,7 @@ export function mountMisc(app: FakeApp) {
       .filter(({ x }) => (!ids.length || (x.externalId !== null && ids.includes(x.externalId))) && (!sources.length || (x.source !== null && sources.includes(x.source))))
       .sort((a, b) => b.x.createdAt - a.x.createdAt || b.i - a.i)
       .map(({ x }) => x);
-    const page = pageOf(rows, q, formatContact);
+    const page = pageOf(rows, q, formatContact, { family: "contacts", most: 50 });
     if (!page.ok) return page.res;
     lk.note({ sentence: `Listed the contacts (${rows.length})`, title: "List contacts" });
     return json(page.body);
@@ -267,7 +267,7 @@ export function mountMisc(app: FakeApp) {
     const found = contactOf(lk, c.req.param("id"));
     if (!found) {
       lk.note({ sentence: "Looked up a contact that doesn't exist", title: "Check contact", attention: true });
-      return quoError(404, `Contact ${c.req.param("id")} was not found.`);
+      return quoError(404, `Contact ${c.req.param("id")} was not found.`, { family: "contacts" });
     }
     lk.note({ sentence: `Looked at the contact ${contactName(found)}`, title: `Check ${contactName(found)}` });
     return json({ data: formatContact(found) });
@@ -279,19 +279,22 @@ export function mountMisc(app: FakeApp) {
     const found = contactOf(lk, c.req.param("id"));
     if (!found) {
       lk.note({ sentence: "Tried to change a contact that doesn't exist", title: "Change contact", attention: true });
-      return quoError(404, `Contact ${c.req.param("id")} was not found.`);
+      return quoError(404, `Contact ${c.req.param("id")} was not found.`, { family: "contacts" });
     }
     const errors: FieldError[] = [];
     const input = readContact(await readBody(c), errors, true);
     if (errors.length) {
       lk.note({ sentence: `Quo refused to change ${contactName(found)}: ${errors[0]!.path.slice(1)} was wrong`, title: "Change contact", attention: true });
-      return badRequest("Invalid body", errors);
+      return badRequest("Invalid body", errors, "contacts");
     }
     if (input.externalId !== undefined) found.externalId = input.externalId;
     if (input.source !== undefined) found.source = input.source;
     if (input.sourceUrl !== undefined) found.sourceUrl = input.sourceUrl;
-    if (input.customFields !== undefined) found.customFields = input.customFields;
-    if (input.defaultFields) found.defaultFields = { ...found.defaultFields, ...Object.fromEntries(Object.entries(input.defaultFields).filter(([, v]) => v !== undefined)) } as QContact["defaultFields"];
+    // Quo: "This endpoint replaces the contact rather than merging into it: any defaultFields.emails,
+    // defaultFields.phoneNumbers or customFields you omit from the request body is deleted on the contact."
+    found.customFields = input.customFields ?? [];
+    const given = Object.fromEntries(Object.entries(input.defaultFields ?? {}).filter(([, v]) => v !== undefined));
+    found.defaultFields = { ...found.defaultFields, emails: [], phoneNumbers: [], ...given } as QContact["defaultFields"];
     found.updatedAt = lk.now();
     lk.note({ sentence: `Changed the contact ${contactName(found)}`, title: `Change ${contactName(found)}` });
     return json({ data: formatContact(found) });
@@ -303,7 +306,7 @@ export function mountMisc(app: FakeApp) {
     const found = contactOf(lk, c.req.param("id"));
     if (!found) {
       lk.note({ sentence: "Tried to delete a contact that doesn't exist", title: "Delete contact", attention: true });
-      return quoError(404, `Contact ${c.req.param("id")} was not found.`);
+      return quoError(404, `Contact ${c.req.param("id")} was not found.`, { family: "contacts" });
     }
     lk.state.contacts = lk.state.contacts.filter((x) => x !== found);
     lk.note({ sentence: `Deleted the contact ${contactName(found)}`, title: `Delete ${contactName(found)}` });
@@ -321,11 +324,11 @@ export function mountMisc(app: FakeApp) {
     else if (!/^PN/.test(pn)) errors.push(fieldError("/phoneNumberId", "Expected string to match '^PN(.*)$'", "string", pn));
     const who = listParam(q, "participants");
     if (!who.length) errors.push(fieldError("/participants", "Expected required property", "array"));
-    else if (who.length > 1) return quoError(400, "Too many participants: a call list takes one.", { code: "0201400", title: "Too Many Participants" });
+    else if (who.length > 1) return quoError(400, "Too many participants: a call list takes one.", { code: "0101400", title: "Too Many Participants" });
     else if (!E164.test(who[0]!)) errors.push(fieldError("/participants/0", "Expected string to match '^\\+[1-9]\\d{1,14}$'", "string", who[0]));
-    if (errors.length) return badRequest("Invalid query", errors);
-    if (pn !== numberId(lk)) return quoError(404, `Phone number ${pn} was not found.`);
-    const page = pageOf([], q, (x) => x);
+    if (errors.length) return badRequest("Invalid query", errors, "calls");
+    if (pn !== numberId(lk)) return quoError(404, `Phone number ${pn} was not found.`, { family: "calls" });
+    const page = pageOf([], q, (x) => x, { family: "calls" });
     if (!page.ok) return page.res;
     lk.note({ sentence: `Looked through the calls with ${displayNumber(who[0]!)} (0 found)`, title: "List calls" });
     return json(page.body);
@@ -335,7 +338,7 @@ export function mountMisc(app: FakeApp) {
     const lk = lkOf<QuoState>(c);
     prep(lk);
     lk.note({ sentence: "Looked up a call that doesn't exist", title: "Check call", attention: true });
-    return quoError(404, `Call ${c.req.param("id")} was not found.`);
+    return quoError(404, `Call ${c.req.param("id")} was not found.`, { family: "calls" });
   });
 
   /* ---- webhooks ---- */
@@ -363,12 +366,12 @@ export function mountMisc(app: FakeApp) {
       }
       if (errors.length) {
         lk.note({ sentence: `Quo refused to register a webhook: ${errors[0]!.path.slice(1)} was missing or wrong`, title: "Register webhook", attention: true });
-        return badRequest("Invalid body", errors);
+        return badRequest("Invalid body", errors, "webhooks");
       }
       const unknown = resourceIds.find((x) => x !== "*" && x !== numberId(lk));
       if (unknown) {
         lk.note({ sentence: `Quo refused to register a webhook for ${unknown}: that isn't a number on this account`, title: "Register webhook", attention: true });
-        return quoError(400, `Resource id ${unknown} is not a phone number on this account.`);
+        return quoError(400, `Resource id ${unknown} is not a phone number on this account.`, { family: "webhooks" });
       }
       const now = lk.now();
       const w: QWebhook = {
@@ -404,12 +407,12 @@ export function mountMisc(app: FakeApp) {
     const id = c.req.param("id") ?? "";
     if (!/^WH/.test(id)) {
       lk.note({ sentence: "Quo refused to look up a webhook: that isn't a webhook id", title: "Check webhook" });
-      return badRequest("Invalid params", [fieldError("/id", "Expected string to match '^WH(.*)$'", "string", id)]);
+      return badRequest("Invalid params", [fieldError("/id", "Expected string to match '^WH(.*)$'", "string", id)], "webhooks");
     }
     const w = lk.state.webhooks.find((x) => x.id === id);
     if (!w) {
       lk.note({ sentence: "Looked up a webhook that doesn't exist", title: "Check webhook", attention: true });
-      return quoError(404, `Webhook ${id} was not found.`);
+      return quoError(404, `Webhook ${id} was not found.`, { family: "webhooks" });
     }
     lk.note({ sentence: `Looked at the webhook for ${w.events.join(" and ")}`, title: "Check webhook" });
     return json({ data: formatWebhook(lk, w) });
@@ -421,12 +424,12 @@ export function mountMisc(app: FakeApp) {
     const id = c.req.param("id") ?? "";
     if (!/^WH/.test(id)) {
       lk.note({ sentence: "Quo refused to delete a webhook: that isn't a webhook id", title: "Delete webhook" });
-      return badRequest("Invalid params", [fieldError("/id", "Expected string to match '^WH(.*)$'", "string", id)]);
+      return badRequest("Invalid params", [fieldError("/id", "Expected string to match '^WH(.*)$'", "string", id)], "webhooks");
     }
     const w = lk.state.webhooks.find((x) => x.id === id);
     if (!w) {
       lk.note({ sentence: "Tried to delete a webhook that doesn't exist", title: "Delete webhook", attention: true });
-      return quoError(404, `Webhook ${id} was not found.`);
+      return quoError(404, `Webhook ${id} was not found.`, { family: "webhooks" });
     }
     lk.state.webhooks = lk.state.webhooks.filter((x) => x !== w);
     lk.note({ sentence: `Deleted the webhook for ${w.events.join(" and ")}`, title: "Delete webhook" });

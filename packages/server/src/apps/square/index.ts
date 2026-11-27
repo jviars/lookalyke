@@ -97,7 +97,9 @@ export default defineApp<SquareState>({
   describe: describeSquare,
 
   routes(app) {
-    // Square answers every call with the API version it used: the request's own, or the newest.
+    // Square answers every call with the API version it used: the request's Square-Version, or the version pinned to
+    // the application ("The default API version is pinned to the application", Square's versioning overview). This
+    // fake's application is pinned to the newest version, and whatever the header says is echoed without being checked.
     app.use("*", async (c, next) => {
       await next();
       c.res.headers.set("square-version", c.req.header("square-version") ?? DEFAULT_VERSION);
@@ -122,13 +124,15 @@ export default defineApp<SquareState>({
 
   notes: [
     "Use the official `square` SDK with `new SquareClient({ token: <the sandbox's access token>, baseUrl: \"<address>/square\" })`. The access token is the sandbox's secret key; a public key is refused.",
-    "Payments: `source_id` takes Square's sandbox tokens. cnon:card-nonce-ok succeeds (Visa 1111); cnon:card-nonce-declined (CARD_DECLINED), -rejected-cvv (CVV_FAILURE), -rejected-postalcode (ADDRESS_VERIFICATION_FAILURE), -rejected-expiration (INVALID_EXPIRATION) and cnon:card-nonce-already-used (CARD_TOKEN_USED) fail as Square's do. ccof:customer-card-id-* test cards and cards saved with POST /v2/cards also work.",
+    "Payments: `source_id` takes Square's sandbox tokens. cnon:card-nonce-ok succeeds (Visa 1111); -rejected-cvv (400 CVV_FAILURE), -rejected-postalcode (400 ADDRESS_VERIFICATION_FAILURE), -rejected-expiration (400 INVALID_EXPIRATION) and cnon:card-nonce-already-used (400 CARD_TOKEN_USED) fail with the codes and statuses Square's CreatePayment reference lists. cnon:card-nonce-declined answers 402 CARD_DECLINED, which is unconfirmed: Square's pages say only that the token is declined, not with which code. ccof:customer-card-id-* test cards and cards saved with POST /v2/cards also work (a saved card is charged whether or not the request names its customer; Square requires customer_id for it).",
+    "A card payment that fails answers the card's error, and the payment is kept as FAILED (card_details.errors says why), with payment.created and payment.updated sent, so GET /v2/payments shows it afterwards.",
     `The \"next card\" setting (nextCard: ${OUTCOMES.join(", ")}) makes the NEXT card payment or card save end that way whatever the token, then goes back to ok.`,
     "idempotency_key is required on payments; the same key and request answers the same payment, the same key with a different request is IDEMPOTENCY_KEY_REUSED. Amounts 2222 and 3333 (cents) get a MODERATE and HIGH risk_evaluation, as in Square's sandbox.",
-    "A payment without an order_id gets an order of its own. autocomplete: false leaves the payment APPROVED until it is completed or canceled (delay_duration is recorded, but a hold never runs out by itself). payment.created is sent as APPROVED and payment.updated as COMPLETED.",
+    "A payment without an order_id gets an order of its own (no order.created is sent for it: Square sends that only for CreateOrder; order.updated follows when the payment is attached). POST /v2/payments/cancel with an idempotency key no payment was made with answers 200 and does nothing, as on Square. autocomplete: false leaves the payment APPROVED until it is completed or canceled (delay_duration is recorded, but a hold never runs out by itself). payment.created is sent as APPROVED and payment.updated as COMPLETED.",
     "A refund is accepted as PENDING and is COMPLETED a moment later: refund.created (PENDING) and refund.updated (COMPLETED) are sent together, and reading the refund afterwards shows COMPLETED.",
-    "Webhook subscriptions (`/v2/webhooks/subscriptions`) each have their own signature_key, shown when the subscription is made or its key is rotated. Events also go to the sandbox's own \u201cwebhooks go to\u201d address, signed with the webhook signature key. x-square-hmacsha256-signature is base64 HMAC-SHA256 over the notification URL plus the raw body, as WebhooksHelper.verifySignature checks it.",
-    "receipt_url is the same address shape Square's sandbox gives (squareup.com/receipt/preview/...); it is not served by Lookalyke. The Square-Version header is echoed, not enforced.",
+    "Webhook subscriptions (`/v2/webhooks/subscriptions`) each have their own signature_key, shown when the subscription is made or its key is rotated. Events also go to the sandbox's own \u201cwebhooks go to\u201d address, signed with the webhook signature key. x-square-hmacsha256-signature is base64 HMAC-SHA256 over the notification URL plus the raw body, as WebhooksHelper.verifySignature checks it. Each notification also carries square-environment (Sandbox) and square-initial-delivery-timestamp, and a retry carries square-retry-number and square-retry-reason (http_error, http_timeout, ssl_error or other_error). A customer.deleted event has deleted: true in its data.",
+    "Catalog: an object is created with a temporary id that starts with # (answered in id_mappings); any other id must be an existing object, and changing one needs its current version, else VERSION_MISMATCH (Square merges a stale write when it can; this fake refuses it). Listing or searching without naming types answers top-level objects only (items, categories, taxes, discounts and so on); ask for ITEM_VARIATION to get variations as objects of their own.",
+    "receipt_url is the same address shape Square's sandbox gives (squareup.com/receipt/preview/...); it is not served by Lookalyke. The Square-Version header is echoed, not enforced: without one, answers say the newest version (on Square it is the version pinned to your application).",
     "Not covered: gift cards, ACH, Cash App Pay, Afterpay, CASH and EXTERNAL payment sources, terminals and devices, invoices, subscriptions, inventory, loyalty, bookings, team, OAuth, bulk customer writes, creating more locations.",
   ],
 });

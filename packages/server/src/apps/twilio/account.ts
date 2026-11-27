@@ -1,5 +1,6 @@
 /** The account itself, the phone numbers on it, and calls (kept small: a call is queued, rings, and completes). */
 import { json, lkOf, readBody, type FakeApp, type Lk } from "../../define-app.js";
+import { magicCallFrom, magicCallTo, magicPurchase, MAGIC_SENDER } from "./magic.js";
 import { displayNumber, toE164 } from "./phones.js";
 import { newNumber, type CallRec, type NumRec, type TwilioState } from "./state.js";
 import { accountSid, API_VERSION, isHttpUrl, listPage, newSid, notFound, param, rfc2822, twilioError } from "./util.js";
@@ -178,6 +179,20 @@ export function mountAccount(app: FakeApp) {
     const b = await readBody(c);
     const raw = param(b, "PhoneNumber");
     const area = param(b, "AreaCode");
+    // Twilio's magic values for buying a number answer the same way every time (twilio.com/docs/iam/test-credentials).
+    const magic = magicPurchase(raw ? (toE164(raw) ?? raw.trim()) : null, area?.trim() ?? null);
+    if (magic === "ok") {
+      // +15005550006 is always available. As with test credentials, nothing is kept: it can be bought again and again.
+      const now = lk.now();
+      const n: NumRec = { ...newNumber(lk, MAGIC_SENDER, displayNumber(MAGIC_SENDER), `bought:${MAGIC_SENDER}`, now), sid: newSid("PN") };
+      applyNumberFields(n, b, now);
+      lk.note({ sentence: `Bought Twilio's test number ${MAGIC_SENDER} (it is always available, and is not kept on the account)`, title: "Add test phone number" });
+      return json(formatNumber(lk, n), 201);
+    }
+    if (magic) {
+      lk.note({ sentence: `Twilio refused to add ${raw ?? `a number in area code ${area}`}: it ${magic.why}`, title: "Add phone number" });
+      return twilioError(400, magic.message, magic.code);
+    }
     let e164: string | null = null;
     if (raw) {
       e164 = toE164(raw);
@@ -264,9 +279,14 @@ export function mountAccount(app: FakeApp) {
     if (!to) return refuse(21211, `The 'To' number ${toRaw} is not a valid phone number.`, `Twilio refused a call to ${toRaw}: that is not a valid phone number`);
     if (!fromRaw) return refuse(21213, "No 'From' number is specified", `Twilio refused a call to ${displayNumber(to)} because no 'From' number was given`);
     const from = toE164(fromRaw);
-    if (!from || !st.numbers.some((n) => n.phoneNumber === from)) {
+    // Twilio's magic numbers for calls (twilio.com/docs/iam/test-credentials): +15005550006 is a valid caller for any account.
+    const magicFrom = from ? magicCallFrom(from) : null;
+    if (magicFrom) return refuse(magicFrom.code, magicFrom.message, `Twilio refused a call from ${from}: it ${magicFrom.why}`);
+    if (!from || (from !== MAGIC_SENDER && !st.numbers.some((n) => n.phoneNumber === from))) {
       return refuse(21210, `The source phone number provided, ${fromRaw}, is not yet verified for your account. You may only make calls from verified numbers or Twilio numbers that you own.`, `Twilio refused a call from ${fromRaw}: that number isn't on this account`);
     }
+    const magicTo = magicCallTo(to);
+    if (magicTo) return refuse(magicTo.code, magicTo.message, `Twilio refused a call to ${to}: it ${magicTo.why}`);
     if (!param(b, "Url") && !param(b, "Twiml") && !param(b, "ApplicationSid")) return refuse(21205, "Url parameter is required.", `Twilio refused a call to ${displayNumber(to)} because it said nothing about what to do when answered`);
     const call: CallRec = { sid: newSid("CA"), to, from, url: param(b, "Url") ?? null, statusCallback: isHttpUrl(param(b, "StatusCallback") ?? "") ? param(b, "StatusCallback")! : null, createdAt: lk.now() };
     st.calls.push(call);

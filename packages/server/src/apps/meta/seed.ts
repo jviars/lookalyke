@@ -109,9 +109,10 @@ export const metaData: DataPanel<MetaState> = {
       .filter((c) => c.kind === "fb")
       .sort((a, b) => b.createdAt - a.createdAt)
       .map((c) => ({ id: c.id, primary: clip(c.message), secondary: `${c.fromName}${"\u2009\u00b7\u2009"}${day(c.createdAt)}`, meta: c.parentId === c.rootId ? "On a post" : "A reply" }));
-    const instagram: SavedRecordDto[] = [...st.media]
+    const instagram: SavedRecordDto[] = st.media
+      .filter((m) => !m.albumId) // a carousel is one row; its photos are inside it
       .sort((a, b) => b.createdAt - a.createdAt)
-      .map((m) => ({ id: m.id, primary: clip(m.caption ?? "Photo"), secondary: `@${st.ig.find((g) => g.id === m.igId)?.username ?? "instagram"}${"\u2009\u00b7\u2009"}${day(m.createdAt)}`, meta: `${m.likes} likes` }));
+      .map((m) => ({ id: m.id, primary: clip(m.caption ?? (m.mediaType === "CAROUSEL_ALBUM" ? "Carousel" : m.productType === "STORY" ? "Story" : m.mediaType === "VIDEO" ? "Video" : "Photo")), secondary: `@${st.ig.find((g) => g.id === m.igId)?.username ?? "instagram"}${"\u2009\u00b7\u2009"}${day(m.createdAt)}`, meta: `${m.likes} likes` }));
     const webhooks: SavedRecordDto[] = st.subs.map((s) => ({ id: `${s.object}:${s.callbackUrl}`, primary: hostOf(s.callbackUrl), secondary: `${s.object}${"\u2009\u00b7\u2009"}${s.fields.join(", ")}`, meta: s.verified === true ? "Verified" : s.verified === false ? "Not verified" : "Not checked", ...(s.verified === false ? { tone: "error" as const } : {}) }));
     return [
       { id: "pages", label: "Pages", records: st.pages.map((p) => ({ id: p.id, primary: p.name, secondary: `${p.category}${p.igId ? `${"\u2009\u00b7\u2009"}Instagram @${st.ig.find((g) => g.id === p.igId)?.username}` : ""}`, meta: `${p.followers.toLocaleString("en-US")} followers` })) },

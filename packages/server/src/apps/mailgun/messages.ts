@@ -29,6 +29,7 @@ export interface SendFields {
 
 const TYPES: Record<string, string> = { pdf: "application/pdf", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", txt: "text/plain", csv: "text/csv", html: "text/html", json: "application/json", zip: "application/zip", ics: "text/calendar" };
 const yes = (v: string | undefined) => /^(yes|true|1)$/i.test(v ?? "");
+const MAX_RECIPIENTS = 1000;
 
 /* ---------- reading the request ---------- */
 
@@ -96,6 +97,8 @@ export async function readSend(c: any, mime: boolean): Promise<{ fields: SendFie
   if (to.some((a) => !parseAddress(a))) return { error: "'to' parameter is not a valid address. please check documentation" };
   if (cc.some((a) => !parseAddress(a))) return { error: "'cc' parameter is not a valid address. please check documentation" };
   if (bcc.some((a) => !parseAddress(a))) return { error: "'bcc' parameter is not a valid address. please check documentation" };
+  // "The maximum number of recipients allowed for batch is 1,000" (Mailgun's batch sending guide). The wording of the refusal is this fake's.
+  if (to.length + cc.length + bcc.length > MAX_RECIPIENTS) return { error: `Too many recipients: a message can go to at most ${MAX_RECIPIENTS.toLocaleString("en-US")} (this one has ${(to.length + cc.length + bcc.length).toLocaleString("en-US")})` };
   if (first(f, "template")) return { error: `template '${first(f, "template")}' not found` };
   if (!text && !html && !first(f, "amp-html")) return { error: "Need at least one of 'text', 'html', 'amp-html' or 'template' parameters specified" };
 
@@ -283,7 +286,7 @@ export function registerMessages(app: FakeApp) {
     }
     if (!isDomainName(domain)) {
       lk.note({ sentence: `Mailgun turned down a send: "${domain}" is not a domain name`, title: "Send email" });
-      return problemBody(c, 404, `Domain not found: ${domain}`);
+      return problemBody(c, 404, "Domain not found");
     }
     const out = sendCore(lk, lk.state, domain, read.fields);
     lk.note(sendNote(out, domain, kind));

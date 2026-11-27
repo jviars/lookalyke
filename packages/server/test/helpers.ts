@@ -24,8 +24,11 @@ export function api(srv: RunningServer, appPath: string) {
   };
 }
 
-/** A tiny HTTP server that records what it is sent, for checking webhooks. */
-export async function receiver(respond: (req: { headers: http.IncomingHttpHeaders; body: string; url: string }) => number = () => 200) {
+/**
+ * A tiny HTTP server that records what it is sent, for checking webhooks. `respond` gives the status (the body is then
+ * "ok" or "nope"), or a status and the exact body to answer with (a Slack modal acknowledgement is empty or JSON).
+ */
+export async function receiver(respond: (req: { headers: http.IncomingHttpHeaders; body: string; url: string }) => number | { status: number; body: string } = () => 200) {
   const hits: Array<{ headers: http.IncomingHttpHeaders; body: string; url: string }> = [];
   const server = http.createServer((req, res) => {
     let body = "";
@@ -33,8 +36,9 @@ export async function receiver(respond: (req: { headers: http.IncomingHttpHeader
     req.on("end", () => {
       const hit = { headers: req.headers, body, url: req.url ?? "/" };
       hits.push(hit);
-      res.statusCode = respond(hit);
-      res.end(res.statusCode < 300 ? "ok" : "nope");
+      const r = respond(hit);
+      res.statusCode = typeof r === "number" ? r : r.status;
+      res.end(typeof r === "number" ? (r < 300 ? "ok" : "nope") : r.body);
     });
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));

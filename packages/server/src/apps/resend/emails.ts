@@ -290,7 +290,8 @@ const attachmentView = (m: Mail, a: Attachment, baseUrl: string, now: number) =>
   size: a.size,
   content_type: a.content_type,
   content_disposition: a.content_disposition,
-  content_id: a.content_id,
+  // A sent email's attachment has a content_id only when it was sent inline (the SDK's `content_id?: string`).
+  ...(a.content_id ? { content_id: a.content_id } : {}),
   download_url: `${baseUrl}/emails/${m.uuid}/attachments/${a.id}/download`,
   expires_at: iso(now + 3_600_000),
 });

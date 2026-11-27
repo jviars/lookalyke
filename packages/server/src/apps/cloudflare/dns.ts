@@ -160,7 +160,6 @@ export function readRecord(input: RecordInput, zone: CfZone, mode: "create" | "p
   if (input.proxied !== undefined && typeof input.proxied !== "boolean" && input.proxied !== "true" && input.proxied !== "false") throw invalid(9004, "Invalid value for proxied: must be true or false");
   let proxied = input.proxied !== undefined ? input.proxied === true || input.proxied === "true" : keep ? keep.proxied : false;
   if (proxied && !PROXIABLE.has(type)) {
-    // Asking for it outright is an error; a record that was proxied and changed to another type just stops being proxied.
     if (input.proxied === true || input.proxied === "true") throw invalid(9004, `Record type ${type} cannot be proxied. Only A, AAAA and CNAME records can`);
     proxied = false;
   }
@@ -196,6 +195,9 @@ export function addRecord(state: CfState, zone: CfZone, input: RecordInput, now:
 
 export function changeRecord(state: CfState, zone: CfZone, rec: CfRecord, input: RecordInput, mode: "patch" | "put", now: number): CfRecord {
   const f = readRecord(input, zone, mode, rec);
+  // Cloudflare stopped changing a record's type in place on June 30, 2026: delete it and add the new one (or do both
+  // in one batch). Its notice names no error code, so this one is Lookalyke's own choice.
+  if (f.type !== rec.type) throw invalid(9002, `A DNS record's type cannot be changed (${rec.type} to ${f.type}). Delete the record and create a new one, or do both in one batch request`);
   checkConflicts(state, zone, f, rec.id);
   for (const k of ["priority", "data"] as const) delete rec[k];
   Object.assign(rec, f, { modifiedOn: now });

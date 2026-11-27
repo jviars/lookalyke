@@ -32,7 +32,7 @@ export function describeCloudflare(req: { method: string; path: string; status: 
   const seg = path.split("/").filter(Boolean);
   const state = lk.state;
   const zone = seg[0] === "zones" && seg[1] ? state.zones.find((z) => z.id === seg[1]) : undefined;
-  const zoneName = zone?.name ?? res?.result?.zone_name ?? (seg[1] ? `${seg[1].slice(0, 8)}\u2026` : "a domain");
+  const zoneName = zone?.name ?? (seg[1] ? `${seg[1].slice(0, 8)}\u2026` : "a domain");
 
   /* ----- failures ----- */
   if (status >= 400) {

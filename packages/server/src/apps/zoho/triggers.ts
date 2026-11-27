@@ -1,7 +1,8 @@
 /**
  * Things that happen in Zoho Books without your app asking. "A customer pays an invoice" records a real customer payment
  * against the oldest open invoice (or the one named), so its balance drops, its status moves to paid (or partially paid) and the customer's
- * outstanding amount changes. Zoho Books has no webhook setting here, so nothing is sent: your app finds out by asking.
+ * outstanding amount changes. The real Zoho Books can tell an app about this with a webhook, but only one its owner set up
+ * under a workflow rule (Settings > Automation); this fake has no workflow rules and sends none, so your app finds out by asking.
  */
 import { DOT, type Lk, type Trigger } from "../../define-app.js";
 import { createPayment, isOpen } from "./records.js";
@@ -47,7 +48,7 @@ export const zohoTriggers: Trigger<ZohoState>[] = [
       });
       const left = lk.state.invoices.find((i) => i.invoice_id === inv.invoice_id)!.balance as number;
       lk.note({ sentence: made.sentence, title: made.title, tag: "payments" });
-      return { message: `${inv.customer_name} paid ${money(amount)} on invoice ${inv.invoice_number}${left > 0 ? `, ${money(left)} still owed` : ", now paid in full"} (payment ${(made.body.payment as any).payment_id}). Zoho Books sends no webhooks, so your app finds out by asking.` };
+      return { message: `${inv.customer_name} paid ${money(amount)} on invoice ${inv.invoice_number}${left > 0 ? `, ${money(left)} still owed` : ", now paid in full"} (payment ${(made.body.payment as any).payment_id}). This fake sends no Zoho webhooks (the real one sends them only from workflow rules you set up), so your app finds out by asking.` };
     },
   },
 ];

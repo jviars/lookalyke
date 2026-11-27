@@ -264,7 +264,24 @@ describe("Square: the catalog", () => {
     expect((next.catalogObject as any).itemData.name).toBe("Gutter flush (both sides)");
     expect(num(next.catalogObject!.version)).toBeGreaterThan(num(cur.version));
     const stale = await failure(client.catalog.object.upsert({ idempotencyKey: k(), object: { ...cur, type: "ITEM", itemData: cur.itemData } }));
-    expect(stale.errors[0]!.code).toBe("CONFLICT");
+    expect(stale.errors[0]).toMatchObject({ code: "VERSION_MISMATCH", detail: "Object version does not match latest database version." });
+    // an update has to say which version it changes ("you must specify the object ID, version number, and type")
+    const { version: _v, ...noVersion } = (await client.catalog.object.get({ objectId: itemId })).object as any;
+    expect((await failure(client.catalog.object.upsert({ idempotencyKey: k(), object: { ...noVersion, type: "ITEM" } }))).errors[0]!.code).toBe("VERSION_MISMATCH");
+    // and a new object needs a temporary id that starts with #
+    const notTemp = await failure(client.catalog.object.upsert({ idempotencyKey: k(), object: { type: "CATEGORY", id: "MADEUPID", categoryData: { name: "No such object" } } }));
+    expect(notTemp.statusCode).toBe(404);
+    expect(((await (await raw("/v2/catalog/list?types=CATEGORY")).json()) as any).objects.some((o: any) => o.id === "MADEUPID")).toBe(false);
+  });
+
+  it("lists and searches top-level objects unless a nested type is asked for", async () => {
+    const all = ((await (await raw("/v2/catalog/list")).json()) as any).objects as any[];
+    expect(all.some((o) => o.type === "ITEM")).toBe(true);
+    expect(all.some((o) => o.type === "ITEM_VARIATION")).toBe(false);
+    const vars = ((await (await raw("/v2/catalog/list?types=ITEM_VARIATION")).json()) as any).objects as any[];
+    expect(vars.map((o) => o.id)).toContain(variationId);
+    expect(((await client.catalog.search({})).objects ?? []).some((o) => o.type === "ITEM_VARIATION")).toBe(false);
+    expect((await client.catalog.search({ objectTypes: ["ITEM_VARIATION"] })).objects!.map((o) => o.id)).toContain(variationId);
   });
 
   it("batch-upserts several objects at once, and deletes an item with its variations", async () => {
@@ -350,13 +367,21 @@ describe("Square: payments", () => {
 
   it.each([
     ["cnon:card-nonce-declined", 402, "CARD_DECLINED", "was declined"],
-    ["cnon:card-nonce-rejected-cvv", 402, "CVV_FAILURE", "failed the security-code check"],
-    ["cnon:card-nonce-rejected-postalcode", 402, "ADDRESS_VERIFICATION_FAILURE", "failed the postal-code check"],
+    // Square's CreatePayment reference lists these three under "400 Bad request"
+    ["cnon:card-nonce-rejected-cvv", 400, "CVV_FAILURE", "failed the security-code check"],
+    ["cnon:card-nonce-rejected-postalcode", 400, "ADDRESS_VERIFICATION_FAILURE", "failed the postal-code check"],
     ["cnon:card-nonce-rejected-expiration", 400, "INVALID_EXPIRATION", "has an invalid expiration date"],
   ])("%s ends as Square's %s, in plain words with the reason and a link", async (sourceId, status, code, words) => {
-    const err = await failure(client.payments.create({ sourceId, idempotencyKey: k("bad"), amountMoney: usd(124000) }));
+    const key = k("bad");
+    const err = await failure(client.payments.create({ sourceId, idempotencyKey: key, amountMoney: usd(124000), referenceId: key.slice(0, 40) }));
     expect(err.statusCode).toBe(status);
     expect(err.errors[0]).toMatchObject({ category: "PAYMENT_METHOD_ERROR", code });
+    // "If the issuing bank rejects the request, the status is FAILED": the payment is kept, and says why
+    const kept: any[] = [];
+    for await (const p of await client.payments.list({})) if (p.referenceId === key.slice(0, 40)) kept.push(p);
+    expect(kept).toHaveLength(1);
+    expect(kept[0]).toMatchObject({ status: "FAILED", cardDetails: { status: "FAILED", errors: [{ category: "PAYMENT_METHOD_ERROR", code }] } });
+    expect(num(kept[0].amountMoney.amount)).toBe(124000);
     const row = rows().find((r) => r.method === "POST" && r.path === "/v2/payments" && r.httpStatus === status && r.sentence.includes(words))!;
     expect(row.sentence).toBe(`Card payment of $1,240.00 ${words}`);
     expect(row.attention).toBe(true);
@@ -420,8 +445,10 @@ describe("Square: payments", () => {
     expect(changed.note).toBe("Lawn aeration");
     await client.payments.cancelByIdempotencyKey({ idempotencyKey: holdKey });
     expect((await client.payments.get({ paymentId: held.id! })).payment).toMatchObject({ id: held.id, status: "CANCELED" });
-    const none = await failure(client.payments.cancelByIdempotencyKey({ idempotencyKey: "never-used" }));
-    expect(none.statusCode).toBe(404);
+    // "if no payment with the specified idempotency key is found, no action is taken and the endpoint returns successfully"
+    const none = await raw("/v2/payments/cancel", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ idempotency_key: "never-used" }) });
+    expect(none.status).toBe(200);
+    expect(await none.json()).toEqual({});
     const a = (await client.orders.create({ idempotencyKey: k(), order: { locationId, lineItems: [{ name: "A", quantity: "1", basePriceMoney: usd(100) }] } })).order!;
     const b = (await client.orders.create({ idempotencyKey: k(), order: { locationId, lineItems: [{ name: "B", quantity: "1", basePriceMoney: usd(200) }] } })).order!;
     const got = await client.orders.batchGet({ locationId, orderIds: [a.id!, b.id!, "missing"] });
@@ -624,9 +651,14 @@ describe("Square: webhooks, signed the way Square signs them", () => {
       const pay = (await client.payments.create({ sourceId: "cnon:card-nonce-ok", idempotencyKey: k(), amountMoney: usd(35000), customerId: cust.id! })).payment!;
       const events = await waitFor(() => {
         const t = rx.hits.map((h) => JSON.parse(h.body).type);
-        return ["customer.created", "payment.created", "payment.updated", "order.created", "order.updated"].every((e) => t.includes(e)) ? rx.hits : null;
+        return ["customer.created", "payment.created", "payment.updated", "order.updated"].every((e) => t.includes(e)) ? rx.hits : null;
       });
       for (const h of events) {
+        // Square's other notification headers: the environment and when it was first sent; nothing about retries on a first try
+        expect(h.headers["square-environment"]).toBe("Sandbox");
+        expect(new Date(String(h.headers["square-initial-delivery-timestamp"])).toISOString()).toBe(h.headers["square-initial-delivery-timestamp"]);
+        expect(h.headers["square-retry-number"]).toBeUndefined();
+        expect(h.headers["square-retry-reason"]).toBeUndefined();
         const sig = String(h.headers["x-square-hmacsha256-signature"]);
         expect(sig).toBe(sign(url, h.body, wsecret()));
         expect(await WebhooksHelper.verifySignature({ requestBody: h.body, signatureHeader: sig, signatureKey: wsecret(), notificationUrl: url })).toBe(true);
@@ -645,14 +677,56 @@ describe("Square: webhooks, signed the way Square signs them", () => {
       const cust1 = bodies.find((b) => b.type === "customer.created")!;
       expect(cust1.data).toMatchObject({ type: "customer", id: cust.id });
       expect(cust1.data.object.customer.given_name).toBe("Hook");
-      const order = bodies.find((b) => b.type === "order.created")!;
-      expect(order.data.object.order_created).toMatchObject({ order_id: pay.orderId, state: "OPEN", version: 1, location_id: locationId });
+      // the order Square makes for a payment is not announced with order.created ("triggered only by the CreateOrder
+      // endpoint call"); the order.updated for the payment being attached is, and CreateOrder's own order.created is
+      expect(bodies.some((b) => b.type === "order.created")).toBe(false);
+      expect(bodies.find((b) => b.type === "order.updated")!.data.object.order_updated).toMatchObject({ order_id: pay.orderId, location_id: locationId });
+      const made = (await client.orders.create({ idempotencyKey: k(), order: { locationId, lineItems: [{ name: "Hook order", quantity: "1", basePriceMoney: usd(100) }] } })).order!;
+      const order = await waitFor(() => rx.hits.map((h) => JSON.parse(h.body)).find((b) => b.type === "order.created"));
+      expect(order.data.object.order_created).toMatchObject({ order_id: made.id, state: "OPEN", version: 1, location_id: locationId });
       // Activity shows the webhook against the request that caused it
       await waitFor(() => rows().some((r) => r.kind === "webhook" && r.sentence.includes("Sent payment.updated")));
     } finally {
       await new Promise((r) => setTimeout(r, 100));
       await rx.close();
     }
+  });
+
+  it("a retry says so in Square's headers: square-retry-number and square-retry-reason, with the first try's timestamp", async () => {
+    let n = 0;
+    const rx = await receiver((req) => (JSON.parse(req.body).type === "customer.created" && n++ === 0 ? 500 : 200));
+    try {
+      const url = `${rx.url}/retry-hook`;
+      srv.core.store.setWebhookTarget(sb(), "square", url);
+      await client.customers.create({ idempotencyKey: k(), givenName: "Retry", familyName: "Me" });
+      const tries = await waitFor(() => {
+        const mine = rx.hits.filter((h) => JSON.parse(h.body).type === "customer.created");
+        return mine.length >= 2 ? mine : null;
+      }, 5000);
+      expect(tries[0]!.headers["square-retry-number"]).toBeUndefined();
+      expect(tries[1]!.headers["square-retry-number"]).toBe("1");
+      expect(tries[1]!.headers["square-retry-reason"]).toBe("http_error");
+      expect(tries[1]!.headers["square-initial-delivery-timestamp"]).toBe(tries[0]!.headers["square-initial-delivery-timestamp"]);
+      expect(JSON.parse(tries[1]!.body).event_id).toBe(JSON.parse(tries[0]!.body).event_id);
+      expect(await WebhooksHelper.verifySignature({ requestBody: tries[1]!.body, signatureHeader: String(tries[1]!.headers["x-square-hmacsha256-signature"]), signatureKey: wsecret(), notificationUrl: url })).toBe(true);
+      // the reason follows what the last try ended with
+      const sign = squareApp.sign!;
+      const args = { secret: "s", url, body: "{}", payload: {}, contentType: "application/json", event: "payment.created", deliveryId: "d", timestamp: 1_800_000_000, attempt: 3, firstSentAt: 1_800_000_000_000 };
+      expect(sign({ ...args, lastStatus: null, lastError: "Your app didn't answer within 10 seconds." })).toMatchObject({ "square-retry-number": "2", "square-retry-reason": "http_timeout", "square-initial-delivery-timestamp": "2027-01-15T08:00:00.000Z" });
+      expect(sign({ ...args, lastStatus: null, lastError: "unable to verify the first certificate" })["square-retry-reason"]).toBe("ssl_error");
+      expect(sign({ ...args, lastStatus: null, lastError: "Connection refused: nothing is listening at that address." })["square-retry-reason"]).toBe("other_error");
+    } finally {
+      srv.core.store.setWebhookTarget(sb(), "square", null);
+      await new Promise((r) => setTimeout(r, 100));
+      await rx.close();
+    }
+  });
+
+  it("the event types list gives the version an event type was introduced in only where Square publishes it", async () => {
+    const meta = ((await (await raw("/v2/webhooks/event-types")).json()) as any).metadata as any[];
+    expect(meta.find((m) => m.event_type === "payment.created")).toEqual({ event_type: "payment.created", api_version_introduced: "2020-02-26", release_status: "PUBLIC" });
+    expect(meta.find((m) => m.event_type === "card.disabled").api_version_introduced).toBe("2021-06-16");
+    expect(meta.find((m) => m.event_type === "refund.updated")).toEqual({ event_type: "refund.updated", release_status: "PUBLIC" });
   });
 
   it("webhook subscriptions: made through the API with their own signature key (shown once), filtered by event type", async () => {
@@ -720,6 +794,9 @@ describe("Square: webhooks, signed the way Square signs them", () => {
       await waitFor(() => ["customer.updated", "customer.deleted", "refund.created", "refund.updated", "catalog.version.updated"].every((t) => types().includes(t)));
       const refundCreated = rx.hits.map((h) => JSON.parse(h.body)).find((b) => b.type === "refund.created")!;
       const refundUpdated = rx.hits.map((h) => JSON.parse(h.body)).find((b) => b.type === "refund.updated")!;
+      const deleted = rx.hits.map((h) => JSON.parse(h.body)).find((b) => b.type === "customer.deleted")!;
+      expect(deleted.data).toMatchObject({ type: "customer", id: cust.id, deleted: true });
+      expect(rx.hits.map((h) => JSON.parse(h.body)).find((b) => b.type === "customer.updated")!.data.deleted).toBeUndefined();
       expect(refundCreated.data).toMatchObject({ type: "refund", id: refund.id });
       expect(refundCreated.data.object.refund.status).toBe("PENDING");
       expect(refundUpdated.data.object.refund.status).toBe("COMPLETED");

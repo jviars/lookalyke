@@ -27,8 +27,12 @@ rows are tagged in Activity: `Payments`, `Texting and calls`, `Email` and `AI` g
 **Auth** (`auth`). A list of places the real service carries its key; the first one that yields a known key wins.
 `bearer` (`Authorization: Bearer <key>`), `basic-user` (Stripe's `curl -u key:`), `basic-pass` (Twilio's auth token,
 Mailgun's `api:key`), `raw-authorization` (Quo: the key bare), `header` with a `name` (`x-api-key`),
-`authorization-prefix` (fal's `Key <key>`), `query` with a `name` (`?key=`). A sandbox has one secret key and one public
-key; a public key may do only what `publicKeyAllows(method, path)` says (default: nothing).
+`authorization-prefix` (fal's `Key <key>`), `query` with a `name` (`?key=`), `aws-sigv4` (the access key ID of an AWS
+Signature V4 header or presigned URL) and `digest-user` (the username of HTTP Digest, MongoDB Atlas's API keys). Basic
+credentials are also tried form-decoded, as OAuth clients send them (RFC 6749). A sandbox has one secret key and one public
+key; a public key may do only what `publicKeyAllows(method, path)` says (default: nothing). With `aws-sigv4` and
+`digest-user` the identifier is the PUBLIC key and the secret key never travels: the app must check the signature or
+Digest response itself before answering (see `src/apps/aws/auth.ts` and `src/apps/mongodb-atlas`).
 
 **Errors** (`error`). Called with a status and a plain sentence when Lookalyke itself refuses a request (unknown key, app
 turned off, Break things' Errors mode). Answer in the real service's error format, so your client's error handling is
@@ -55,7 +59,10 @@ that caused it), or `attention: true` to pin a row to "Needs a look".
 the address set for the app in the sandbox, signed, retried after 1, 5, 30 minutes and 2 hours, and shown in Activity with
 what your app answered. `payload` is sent as the JSON body (`form: true` sends it form-encoded, as Twilio does). `sign`
 returns the headers that prove it came from the service, from the sandbox's signing secret (`whsec_...`, also
-`lk.webhookSecret()`), so your app's signature check passes unchanged. `events` lists the names the Webhooks tab can
+`lk.webhookSecret()`), so your app's signature check passes unchanged. It is called on every try and is told which one
+(`attempt`, `firstSentAt`, and the last try's `lastStatus` or `lastError`), for a service that says so in a header, as
+Square does. If the service stamps the body itself with the time of each try (Linear's `webhookTimestamp`), give the app
+a `restamp({ body, attempt, nowMs })` that returns the body to send this time. `events` lists the names the Webhooks tab can
 filter by. Webhooks go only to hosts on the allowed list.
 
 **Triggers** (`triggers`). Things that happen at the service without your app asking: a payment lands, a ticket closes.

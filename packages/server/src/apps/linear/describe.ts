@@ -96,8 +96,8 @@ const FIELDS: Record<string, Make> = {
   agentActivityCreate: () => ({ title: "Agent activity", ok: "Added a Linear agent activity", cant: "add an agent activity" }),
 };
 
-/** One-record reads: asking for a record that is not there answers null, not an error. */
-const ONE: Record<string, string> = { issue: "issue", user: "user", team: "team", workflowState: "workflow state", comment: "comment", issueLabel: "label", project: "project", cycle: "cycle" };
+/** One-record reads without a sentence of their own above: what was being read, for "Couldn't read a comment: ...". */
+const ONE: Record<string, string> = { workflowState: "workflow state", comment: "comment", issueLabel: "label", project: "project", cycle: "cycle", webhook: "webhook", agentSession: "agent session" };
 
 const errorsOf = (res: any): any[] => (Array.isArray(res?.errors) ? res.errors : []);
 
@@ -118,8 +118,9 @@ function describeGraphql(req: { status: number; body: string | null; query: URLS
     const input = vars.input ?? vars[Object.keys(vars).find((k) => /input/i.test(k)) ?? ""] ?? undefined;
     const make = (Object.hasOwn(FIELDS, f.field) ? FIELDS[f.field] : undefined) ?? ((): Described => ({ title: op === "mutation" ? `Run ${f.field}` : `Read ${f.field}`, ok: `${op === "mutation" ? "Ran" : "Read"} Linear ${f.field}`, cant: `${op === "mutation" ? "run" : "read"} ${f.field}` }));
     const d = res?.data?.[f.key];
-    const one = Object.hasOwn(ONE, f.field) ? ONE[f.field] : undefined;
-    if (d === null && one && !res?.errors) return { title: `Read ${one}`, ok: `Looked for a Linear ${one} and found nothing`, cant: `read a ${one}` };
+    // A record that is not there is an error in Linear (the field is non-null), so there is no "found nothing" sentence.
+    const one = !Object.hasOwn(FIELDS, f.field) && Object.hasOwn(ONE, f.field) ? ONE[f.field]! : undefined;
+    if (one) return { title: `Read ${one}`, ok: `Read a Linear ${one}`, cant: `read ${/^[aeiou]/.test(one) ? "an" : "a"} ${one}` };
     return make(d, vars, input);
   });
   const first = made[0]!;
@@ -145,7 +146,7 @@ const oauth = describer("Linear", [
       return { title: refresh ? "Refresh token" : "Sign-in token", ok: refresh ? "Refreshed a Linear access token" : "Swapped a sign-in code for a Linear access token", cant: "get a token" };
     },
   ],
-  ["POST /oauth/revoke", () => ({ title: "Revoke token", ok: "Revoked a Linear access token", cant: "revoke a token" })],
+  ["POST /oauth/revoke", () => ({ title: "Revoke token", ok: "Revoked a Linear token", cant: "revoke a token" })],
 ]);
 
 export const describeLinear: NonNullable<import("../../define-app.js").AppDefinition["describe"]> = (req) => {
@@ -158,4 +159,5 @@ export const describeLinear: NonNullable<import("../../define-app.js").AppDefini
 };
 
 
-export const LINEAR_EVENTS = ["Issue.create", "Issue.update", "Issue.remove", "Comment.create", "Comment.update", "Comment.remove", "IssueLabel.create", "IssueLabel.update", "AgentSessionEvent.created"];
+/** Every `<type>.<action>` this fake sends (an issue being archived or brought back is an `Issue.update`: see hooks.ts). */
+export const LINEAR_EVENTS = ["Issue.create", "Issue.update", "Issue.remove", "Comment.create", "Comment.update", "Comment.remove", "IssueLabel.create", "IssueLabel.update", "IssueLabel.remove", "AgentSessionEvent.created", "AgentSessionEvent.prompted"];

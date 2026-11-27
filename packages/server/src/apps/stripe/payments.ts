@@ -15,7 +15,7 @@ import { paymentMethodFor } from "./methods.js";
 import { cardLabel, invNo, show, showList, who } from "./render.js";
 import { needClientSecret, route } from "./routes.js";
 import { outcomeSetting, type Rec, type StripeState } from "./state.js";
-import { arr, bad, bool, byId, clientSecret, currency, expandOf, fail, int, isObj, listOf, meta, MIN_CHARGE, money, need, newId, noSuch, params, pid, searchOf, secs, stamp, str, versionBefore } from "./util.js";
+import { arr, bad, BASIL, bool, byId, clientSecret, currency, expandOf, fail, int, isObj, listOf, meta, MIN_CHARGE, money, need, newId, noSuch, params, pid, searchOf, secs, stamp, str, versionBefore } from "./util.js";
 
 /** Invoices hook in here: when a payment intent that belongs to an invoice succeeds or fails, the invoice follows. */
 export const links: {
@@ -316,6 +316,7 @@ export function confirmIntent(lk: Lk<StripeState>, pi: Rec, p: Rec, o: { force?:
   if (pm.customer && pi.customer && pm.customer !== pi.customer) {
     bad(`The customer does not have a payment method with the ID ${pm.id}. The payment method must be attached to the customer.`, "payment_method", "resource_missing");
   }
+  checkCardAmount(pm, pi.amount, pi.currency);
   if (p.receipt_email !== undefined) pi.receipt_email = str(p.receipt_email, "receipt_email") ?? null;
   if (p.setup_future_usage !== undefined) pi.setup_future_usage = str(p.setup_future_usage, "setup_future_usage") ?? null;
   const before = structuredClone(pi);
@@ -408,8 +409,21 @@ function amountFor(p: Rec, cur: string): number {
   if (amount < 1) return bad("This value must be greater than or equal to 1.", "amount", "parameter_invalid_integer");
   const min = MIN_CHARGE[cur];
   if (min && amount < min) fail(400, "invalid_request_error", `Amount must be at least ${money(min, cur)}. You provided ${money(amount, cur)}.`, { code: "amount_too_small", param: "amount" });
-  if (amount > 99999999) fail(400, "invalid_request_error", `Amount must be no more than ${money(99999999, cur)}.`, { code: "amount_too_large", param: "amount" });
+  if (amount > MAX_CARD_AMOUNT) fail(400, "invalid_request_error", `Amount must be no more than ${money(MAX_CARD_AMOUNT, cur)}.`, { code: "amount_too_large", param: "amount" });
   return amount;
+}
+
+/**
+ * The most a card payment can be (docs.stripe.com/currencies, "Maximum charge amounts"): "12 digits for most card
+ * payments, for a maximum of 999,999,999,999 in minor units" and "9 digits for American Express in most currencies".
+ * (The old 8-digit limit is now only for payment methods other than cards, which this fake does not have.)
+ */
+const MAX_CARD_AMOUNT = 999_999_999_999;
+const MAX_AMEX_AMOUNT = 999_999_999;
+
+/** The card is known now: American Express takes less than the other networks. */
+function checkCardAmount(pm: Rec, amount: number, cur: string): void {
+  if (pm.card?.brand === "amex" && amount > MAX_AMEX_AMOUNT) fail(400, "invalid_request_error", `Amount must be no more than ${money(MAX_AMEX_AMOUNT, cur)}.`, { code: "amount_too_large", param: "amount" });
 }
 
 export function mountPaymentRoutes(app: FakeApp) {
@@ -541,7 +555,11 @@ export function mountPaymentRoutes(app: FakeApp) {
     const reason = str(p.cancellation_reason, "cancellation_reason") ?? null;
     if (reason && !["duplicate", "fraudulent", "requested_by_customer", "abandoned"].includes(reason)) bad("Invalid cancellation_reason: must be one of duplicate, fraudulent, requested_by_customer, or abandoned", "cancellation_reason");
     const before = structuredClone(pi);
-    if (pi.status === "requires_capture") {
+    // Before 2025-03-31.basil, releasing a hold showed on the charge as a refund. Since Basil it does not:
+    // "`amount_refunded` will no longer be updated by these actions. `refunded` will no longer be `true` for payment
+    // cancellation flows", and "We'll no longer send `charge.refunded` ... events" (the Basil changelog, "Partially
+    // capturing or canceling payments no longer creates a Refund"). Only payment_intent.canceled is sent.
+    if (pi.status === "requires_capture" && versionBefore(lk, BASIL)) {
       const charge = byId(st.charges, pi.latest_charge);
       if (charge) {
         const bc = structuredClone(charge);
@@ -583,6 +601,7 @@ export function mountPaymentRoutes(app: FakeApp) {
       if (customer) fail(402, "card_error", "Cannot charge a customer that has no active card", { code: "missing" , param: "card" });
       return bad("Must provide source or customer.");
     }
+    checkCardAmount(pm, amount, cur);
     const capture = bool(p.capture) ?? true;
     const res = attemptCharge(lk, { amount, currency: cur, pm, customer: customer?.id, description: str(p.description, "description"), metadata: meta(p.metadata), receiptEmail: str(p.receipt_email, "receipt_email"), capture, statementDescriptor: str(p.statement_descriptor, "statement_descriptor") });
     paymentNote(lk, res, { pm, customer: customer?.id, amount, currency: cur });

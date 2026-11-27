@@ -210,6 +210,8 @@ describe("QuickBooks: company, preferences", () => {
   it("reads the company in CompanyInfo's shape", async () => {
     const info = (await main().get("companyinfo", main().realm)).CompanyInfo;
     expect(info).toMatchObject({ CompanyName: "Maple Crew Landscaping", Id: main().realm, SyncToken: "0", domain: "QBO", sparse: false, Country: "US" });
+    // minor version 75, which every request gets now, added the company's time zone
+    expect(info.DefaultTimeZone).toBe("America/Los_Angeles");
     expect(info.CompanyAddr.City).toBe("Maple Ridge");
     expect(info.MetaData.CreateTime).toMatch(PT_TIME);
     expect(sentences()[0]).toBe("Read the company's details (Maple Crew Landscaping)");
@@ -400,6 +402,7 @@ describe("QuickBooks: invoices", () => {
     const inv = r.Invoice;
     expect(inv.Id).toMatch(/^\d+$/);
     expect(inv).toMatchObject({ DocNumber: "1001", SyncToken: "0", domain: "QBO", sparse: false, TotalAmt: 1240, Balance: 1240, TxnDate: "2024-05-01", DueDate: "2024-05-31", EmailStatus: "NotSet", PrintStatus: "NeedToPrint", ApplyTaxAfterDiscount: false });
+    expect(inv).toMatchObject({ AllowOnlinePayment: false, AllowOnlineCreditCardPayment: false, AllowOnlineACHPayment: false, AllowOnlinePayPalPayment: false, AllowOnlineAffirmPayment: false });
     expect(inv.CustomerRef).toEqual({ value: s.customer.Id, name: "Maple Ridge HOA" });
     expect(inv.CurrencyRef.value).toBe("USD");
     expect(inv.LinkedTxn).toEqual([]);
@@ -526,15 +529,44 @@ describe("QuickBooks: invoices", () => {
     expect(fault(unknown.body).code).toBe("2010");
   });
 
-  it("will not delete or void an invoice that has a payment on it", async () => {
+  it("will not delete an invoice that has a payment on it", async () => {
     const b = fresh();
     const s = await setup(b);
     const inv = await invoiceFor(b, s, 200);
     await b.post("payment", { CustomerRef: { value: s.customer.Id }, TotalAmt: 50, Line: [{ Amount: 50, LinkedTxn: [{ TxnId: inv.Id, TxnType: "Invoice" }] }] });
     const cur = (await b.get("invoice", inv.Id)).Invoice;
-    const r = await b.j(`${b.co}/invoice?operation=void`, { json: { Id: cur.Id, SyncToken: cur.SyncToken } });
+    const r = await b.j(`${b.co}/invoice?operation=delete`, { json: { Id: cur.Id, SyncToken: cur.SyncToken } });
     expect(r.status).toBe(400);
     expect(fault(r.body).code).toBe("6000");
+  });
+
+  it("voiding an invoice with payments on it un-applies them: the amount goes back to UnappliedAmt and the links are cleared", async () => {
+    const b = fresh();
+    const s = await setup(b, "Unapply Co");
+    const inv = await invoiceFor(b, s, 200);
+    const other = await invoiceFor(b, s, 80);
+    // one payment split over both invoices, one on the voided invoice alone
+    const split = (await b.post("payment", { CustomerRef: { value: s.customer.Id }, TotalAmt: 90, Line: [{ Amount: 50, LinkedTxn: [{ TxnId: inv.Id, TxnType: "Invoice" }] }, { Amount: 30, LinkedTxn: [{ TxnId: other.Id, TxnType: "Invoice" }] }] })).Payment;
+    const whole = (await b.post("payment", { CustomerRef: { value: s.customer.Id }, TotalAmt: 20, Line: [{ Amount: 20, LinkedTxn: [{ TxnId: inv.Id, TxnType: "Invoice" }] }] })).Payment;
+    expect(split.UnappliedAmt).toBe(10);
+    const cur = (await b.get("invoice", inv.Id)).Invoice;
+    expect(cur.Balance).toBe(130);
+    expect(cur.LinkedTxn).toEqual([{ TxnId: split.Id, TxnType: "Payment" }, { TxnId: whole.Id, TxnType: "Payment" }]);
+
+    const r = await b.j(`${b.co}/invoice?operation=void`, { json: { Id: cur.Id, SyncToken: cur.SyncToken } });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.Invoice).toMatchObject({ TotalAmt: 0, Balance: 0, PrivateNote: "Voided", LinkedTxn: [] });
+    expect(r.body.Invoice.Line.every((l: any) => l.Amount === 0)).toBe(true);
+
+    const split2 = (await b.get("payment", split.Id)).Payment;
+    expect(split2).toMatchObject({ TotalAmt: 90, UnappliedAmt: 60, Line: [{ Amount: 30, LinkedTxn: [{ TxnId: other.Id, TxnType: "Invoice" }] }] });
+    expect(Number(split2.SyncToken)).toBe(Number(split.SyncToken) + 1);
+    const whole2 = (await b.get("payment", whole.Id)).Payment;
+    expect(whole2).toMatchObject({ TotalAmt: 20, UnappliedAmt: 20, Line: [] });
+    // the other invoice keeps what was applied to it, and the customer owes only that
+    expect((await b.get("invoice", other.Id)).Invoice.Balance).toBe(50);
+    expect((await b.get("customer", s.customer.Id)).Customer.Balance).toBe(50);
+    expect(sentences(b)).toContain("Voided invoice #1001 for Unapply Co (was $200.00); $70.00 of payments on it went back to unapplied");
   });
 });
 
@@ -604,6 +636,33 @@ describe("QuickBooks: payments", () => {
     const voided = await b.j(`${b.co}/payment?operation=void`, { json: { Id: p2.Id, SyncToken: p2.SyncToken } });
     expect(voided.body.Payment).toMatchObject({ TotalAmt: 0, PrivateNote: "Voided" });
     expect((await b.get("invoice", inv.Id)).Invoice.Balance).toBe(120);
+  });
+
+  it("voids a payment the way Intuit's SDKs do: POST /payment?operation=update&include=void", async () => {
+    const b = fresh();
+    const s = await setup(b, "Sdk Void Co");
+    const inv = await invoiceFor(b, s, 300);
+    const pay = async (n: number) => (await b.post("payment", { CustomerRef: { value: s.customer.Id }, TotalAmt: n, Line: [{ Amount: n, LinkedTxn: [{ TxnId: inv.Id, TxnType: "Invoice" }] }] })).Payment;
+    const p1 = await pay(70);
+    expect((await b.get("invoice", inv.Id)).Invoice.Balance).toBe(230);
+    const voided = await b.j(`${b.co}/payment?operation=update&include=void`, { json: { Id: p1.Id, SyncToken: p1.SyncToken, sparse: true } });
+    expect(voided.status, JSON.stringify(voided.body)).toBe(200);
+    expect(voided.body.Payment).toMatchObject({ Id: p1.Id, TotalAmt: 0, PrivateNote: "Voided", SyncToken: "1" });
+    expect((await b.get("invoice", inv.Id)).Invoice.Balance).toBe(300);
+    expect(sentences(b)).toContain("Voided the $70.00 payment from Sdk Void Co");
+    // include=void alone (what quickbooks-ruby sends) does the same; a stale SyncToken is still refused
+    const p2 = await pay(40);
+    const stale = await b.j(`${b.co}/payment?include=void`, { json: { Id: p2.Id, SyncToken: "9", sparse: true } });
+    expect(fault(stale.body).code).toBe("5010");
+    const again = await b.j(`${b.co}/payment?include=void`, { json: { Id: p2.Id, SyncToken: p2.SyncToken, sparse: true } });
+    expect(again.body.Payment).toMatchObject({ TotalAmt: 0, PrivateNote: "Voided" });
+    // without include=void an update is an update, and include=void means nothing on an invoice
+    const p3 = await pay(10);
+    const plain = await b.j(`${b.co}/payment?operation=update`, { json: { Id: p3.Id, SyncToken: p3.SyncToken, sparse: true, PaymentRefNum: "77" } });
+    expect(plain.body.Payment).toMatchObject({ TotalAmt: 10, PaymentRefNum: "77" });
+    const cur = (await b.get("invoice", inv.Id)).Invoice;
+    const notVoid = await b.j(`${b.co}/invoice?operation=update&include=void`, { json: { Id: cur.Id, SyncToken: cur.SyncToken, sparse: true, PrivateNote: "still here" } });
+    expect(notVoid.body.Invoice).toMatchObject({ TotalAmt: 300, PrivateNote: "still here" });
   });
 
   it("updates a payment's amount and the invoice follows", async () => {
@@ -709,12 +768,14 @@ describe("QuickBooks: the query endpoint", () => {
     const r = await seeded.j(`${seeded.co}/query?query=${encodeURIComponent("select from Customer")}`);
     expect(r.status).toBe(400);
     expect(r.body.Fault.type).toBe("ValidationFault");
-    expect(fault(r.body).Message).toMatch(/^QueryParserError: Encountered /);
+    // Intuit's error table: the general text in Message, the reason in Detail
+    expect(fault(r.body).Message).toBe("The query cannot be parsed, refer to detailed message for reasons");
+    expect(fault(r.body).Detail).toMatch(/^QueryParserError: Encountered /);
     expect(fault(r.body).code).toBe("4000");
     const empty = await seeded.j(`${seeded.co}/query`);
     expect(empty.status).toBe(400);
     const row = rows(seeded)[0]!;
-    expect(row.sentence).toMatch(/^Couldn't run a query: QueryParserError/);
+    expect(row.sentence).toMatch(/^Couldn't run a query: The query cannot be parsed, refer to detailed message for reasons \u2014 Encountered /);
     expect(row.sentence).not.toContain("\n");
     expect(row.detail.whyFailed!.text).toMatch(/select \* from Customer/);
     expect(row.attention).toBeUndefined();
@@ -723,12 +784,43 @@ describe("QuickBooks: the query endpoint", () => {
   it("refuses an entity or a property it does not know (400, QueryValidationError) instead of answering with nothing", async () => {
     const entity = await seeded.j(`${seeded.co}/query?query=${encodeURIComponent("select * from Nonsense")}`);
     expect(entity.status).toBe(400);
-    expect(fault(entity.body).Message).toMatch(/^QueryValidationError/);
+    expect(fault(entity.body)).toMatchObject({ Message: "The query is invalid", code: "4001" });
+    expect(fault(entity.body).Detail).toMatch(/^QueryValidationError: /);
     const prop = await seeded.j(`${seeded.co}/query?query=${encodeURIComponent("select * from Customer where Name = 'x'")}`);
     expect(prop.status).toBe(400);
-    expect(fault(prop.body).Message).toBe("QueryValidationError: property Name not found for Entity Customer");
+    expect(fault(prop.body)).toEqual({ Message: "The query is invalid", Detail: "QueryValidationError: property Name not found for Entity Customer", code: "4001" });
     const order = await seeded.j(`${seeded.co}/query?query=${encodeURIComponent("select * from Invoice order by Whoops")}`);
     expect(order.status).toBe(400);
+  });
+
+  it("takes only = and IN on Id, as Intuit says: a range or LIKE on Id is a QueryValidationError", async () => {
+    const q = (sql: string) => seeded.j(`${seeded.co}/query?query=${encodeURIComponent(sql)}`);
+    const first = (await seeded.query("select * from Customer maxresults 3")).Customer.map((c: any) => c.Id);
+    expect((await seeded.query(`select * from Customer where Id = '${first[0]}'`)).Customer.map((c: any) => c.Id)).toEqual([first[0]]);
+    expect((await seeded.query(`select * from Customer where id in ('${first[0]}', '${first[2]}')`)).Customer.map((c: any) => c.Id)).toEqual([first[0], first[2]]);
+    for (const op of [">", "<", ">=", "<=", "like"]) {
+      const r = await q(`select * from Customer where Id ${op} '${first[0]}'`);
+      expect(r.status, op).toBe(400);
+      expect(fault(r.body), op).toMatchObject({ Message: "The query is invalid", code: "4001" });
+      expect(fault(r.body).Detail, op).toMatch(/^QueryValidationError: Operator .* is not supported for property Id/);
+    }
+    // the same operators are fine on other properties, and a batch item is held to the same rule
+    expect((await q("select count(*) from Invoice where Balance > '0'")).status).toBe(200);
+    const batch = await seeded.j(`${seeded.co}/batch`, { json: { BatchItemRequest: [{ bId: "1", Query: "select * from Invoice where Id > '5'" }] } });
+    expect(batch.body.BatchItemResponse[0].Fault.Error[0].code).toBe("4001");
+  });
+
+  it("reads CURRENT_DATE as today in the company's time zone", async () => {
+    const b = fresh();
+    const s = await setup(b);
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(new Date());
+    const past = await invoiceFor(b, s, 10, { TxnDate: "2010-06-01" });
+    const now = await invoiceFor(b, s, 10, { TxnDate: today });
+    const future = await invoiceFor(b, s, 10, { TxnDate: "2999-01-01" });
+    const ids = async (sql: string) => ((await b.query(sql)).Invoice ?? []).map((i: any) => i.Id);
+    expect(await ids("SELECT * FROM Invoice WHERE TxnDate > '2011-01-01' AND TxnDate <= CURRENT_DATE")).toEqual([now.Id]);
+    expect(await ids("select * from Invoice where TxnDate < current_date")).toEqual([past.Id]);
+    expect(await ids("select * from Invoice where TxnDate > CURRENT_DATE")).toEqual([future.Id]);
   });
 
   it("never echoes a key typed as a search word into Activity sentences", async () => {
@@ -779,7 +871,11 @@ describe("QuickBooks: batch", () => {
     expect(noId.body.BatchItemResponse[0].Fault.Error[0].code).toBe("2020");
     const many = await b.j(`${b.co}/batch`, { json: { BatchItemRequest: Array.from({ length: 31 }, (_, i) => ({ bId: `b${i}`, Query: "select count(*) from Customer" })) } });
     expect(many.status).toBe(400);
-    expect(fault(many.body).code).toBe("4001");
+    // Intuit's code for it: 1040, Batch size exceeds allowed limit
+    expect(fault(many.body)).toMatchObject({ code: "1040", Message: "Batch size exceeds allowed limit" });
+    expect(rows(b)[0]!.detail.whyFailed!.text).toMatch(/at most 30 requests in one batch, the most Intuit recommends/);
+    const thirty = await b.j(`${b.co}/batch`, { json: { BatchItemRequest: Array.from({ length: 30 }, (_, i) => ({ bId: `b${i}`, Query: "select count(*) from Customer" })) } });
+    expect(thirty.status).toBe(200);
     const none = await b.j(`${b.co}/batch`, { json: { BatchItemRequest: [] } });
     expect(none.status).toBe(400);
   });
@@ -889,7 +985,13 @@ describe("QuickBooks: sign-in (OAuth 2.0)", () => {
       expect(body.authorization_endpoint).toBe(`${srv.url}/quickbooks/connect/oauth2`);
       expect(body.token_endpoint).toBe(`${srv.url}/quickbooks/oauth2/v1/tokens/bearer`);
       expect(body.revocation_endpoint).toBe(`${srv.url}/quickbooks/v2/oauth2/tokens/revoke`);
-      expect(body.scopes_supported).toContain("com.intuit.quickbooks.accounting");
+      // the rest is what Intuit's live document says, word for word; userinfo_endpoint and jwks_uri are left out
+      // because this fake has no OpenID Connect to serve at them
+      expect(body.issuer).toBe("https://oauth.platform.intuit.com/op/v1");
+      expect(body.scopes_supported).toEqual(["openid", "email", "profile", "address", "phone"]);
+      expect(body.token_endpoint_auth_methods_supported).toEqual(["client_secret_post", "client_secret_basic"]);
+      expect(body.claims_supported).toEqual(["aud", "exp", "iat", "iss", "realmid", "sub"]);
+      expect(Object.keys(body).sort()).toEqual(["authorization_endpoint", "claims_supported", "id_token_signing_alg_values_supported", "issuer", "response_types_supported", "revocation_endpoint", "scopes_supported", "subject_types_supported", "token_endpoint", "token_endpoint_auth_methods_supported"]);
     }
     expect(sentences().some((s) => s === "Read QuickBooks' sign-in settings")).toBe(true);
   });
@@ -918,6 +1020,18 @@ describe("QuickBooks: sign-in (OAuth 2.0)", () => {
     expect(await script.text()).toContain("No place to send you back to");
     const wrongType = await fetch(authorizeUrl(main(), { response_type: "token" }));
     expect(wrongType.status).toBe(400);
+  });
+
+  it("a sign-in link with no scope goes back to the app with error=invalid_scope", async () => {
+    for (const scope of ["", "   "]) {
+      const r = await fetch(authorizeUrl(main(), { scope }), { redirect: "manual" });
+      expect(r.status).toBe(302);
+      const back = new URL(r.headers.get("location")!);
+      expect(back.origin + back.pathname).toBe("http://localhost:3000/callback");
+      expect(Object.fromEntries(back.searchParams)).toEqual({ error: "invalid_scope", state: "st-123" });
+    }
+    const row = rows().find((r) => r.sentence === "QuickBooks sent a sign-in back with invalid_scope: the link had no scope")!;
+    expect(row.detail.whyFailed!.text).toMatch(/scope=com\.intuit\.quickbooks\.accounting/);
   });
 
   it("sends the browser back with code, state and realmId, and the code swaps for tokens in intuit-oauth's shape", async () => {
@@ -963,6 +1077,63 @@ describe("QuickBooks: sign-in (OAuth 2.0)", () => {
     expect(row.detail.whyFailed!.text).toMatch(/already used/);
     const ghost = await tokenCall(main(), { grant_type: "authorization_code", code: "AB11nothingatall", redirect_uri: "http://localhost:3000/callback" });
     expect(ghost.status).toBe(400);
+  });
+
+  it("the code exchange needs redirect_uri (Intuit lists it as required); leaving it out does not use the code up", async () => {
+    const back = await signIn(main());
+    const code = back.searchParams.get("code")!;
+    const none = await tokenCall(main(), { grant_type: "authorization_code", code });
+    expect(none.status).toBe(400);
+    expect(await none.json()).toEqual({ error: "invalid_request" });
+    expect(sentences()).toContain("QuickBooks turned down a token request: no redirect_uri was sent");
+    const ok = await tokenCall(main(), { grant_type: "authorization_code", code, redirect_uri: "http://localhost:3000/callback" });
+    expect(ok.status).toBe(200);
+  });
+
+  it("says how much of the refresh token's five years is left, only when asked", async () => {
+    const hardHeader = { "content-type": "application/x-www-form-urlencoded", accept: "application/json", authorization: basic(main()), "x-include-refresh-token-hard-expires-in": "true" };
+    const post = (form: Record<string, string>, headers: Record<string, string> = hardHeader) => fetch(`${srv.url}/quickbooks/oauth2/v1/tokens/bearer`, { method: "POST", headers, body: new URLSearchParams(form).toString() });
+    const back = await signIn(main());
+    const first = (await (await post({ grant_type: "authorization_code", code: back.searchParams.get("code")!, redirect_uri: "http://localhost:3000/callback" })).json()) as any;
+    expect(first).toMatchObject({ token_type: "bearer", expires_in: 3600, x_refresh_token_expires_in: 8726400, x_refresh_token_hard_expires_in: 157680000 });
+    // a year on, a refresh gets a fresh 100 days but the five years have kept counting from the sign-in
+    const YEAR = 365 * 24 * 3600;
+    withLk(main(), (lk) => {
+      const rec = lk.state.oauth.refresh[first.refresh_token];
+      rec.issuedAt -= YEAR * 1000;
+      rec.hardExpiresAt -= YEAR * 1000;
+    });
+    const second = (await (await post({ grant_type: "refresh_token", refresh_token: first.refresh_token })).json()) as any;
+    expect(second.x_refresh_token_expires_in).toBe(8726400);
+    expect(second.x_refresh_token_hard_expires_in).toBeGreaterThan(157680000 - YEAR - 60);
+    expect(second.x_refresh_token_hard_expires_in).toBeLessThanOrEqual(157680000 - YEAR);
+    // the form field Intuit's parameter table names works like the header; without either the field is left out
+    const { "x-include-refresh-token-hard-expires-in": _drop, ...plain } = hardHeader;
+    const viaForm = (await (await post({ grant_type: "refresh_token", refresh_token: second.refresh_token, x_refresh_token_hard_expires_in: "true" }, plain)).json()) as any;
+    expect(viaForm.x_refresh_token_hard_expires_in).toBeGreaterThan(0);
+    const without = (await (await post({ grant_type: "refresh_token", refresh_token: viaForm.refresh_token }, plain)).json()) as any;
+    expect(Object.keys(without).sort()).toEqual(["access_token", "expires_in", "refresh_token", "token_type", "x_refresh_token_expires_in"]);
+  });
+
+  it("a refresh token stops working five years after the sign-in, however often it was refreshed", async () => {
+    const { tokens } = await connect(main());
+    // with under 100 days of the five years left, the new token lasts only that long
+    const DAY = 24 * 3600;
+    withLk(main(), (lk) => {
+      lk.state.oauth.refresh[tokens.refresh_token].hardExpiresAt = Date.now() + 10 * DAY * 1000;
+    });
+    const short = (await (await tokenCall(main(), { grant_type: "refresh_token", refresh_token: tokens.refresh_token })).json()) as any;
+    expect(short.x_refresh_token_expires_in).toBeGreaterThan(10 * DAY - 60);
+    expect(short.x_refresh_token_expires_in).toBeLessThanOrEqual(10 * DAY);
+    withLk(main(), (lk) => {
+      lk.state.oauth.refresh[short.refresh_token].hardExpiresAt = Date.now() - 1000;
+      lk.state.oauth.refresh[short.refresh_token].expiresAt = Date.now() + DAY * 1000;
+    });
+    const dead = await tokenCall(main(), { grant_type: "refresh_token", refresh_token: short.refresh_token });
+    expect(dead.status).toBe(400);
+    expect(await dead.json()).toEqual({ error: "invalid_grant" });
+    const row = rows().find((r) => r.sentence === "QuickBooks turned down a token request: the refresh token is no longer valid")!;
+    expect(row.detail.whyFailed!.text).toMatch(/more than five years old/);
   });
 
   it("refuses wrong client credentials (invalid_client, 401), a missing header, and a grant it does not know", async () => {
@@ -1049,6 +1220,16 @@ describe("QuickBooks: sign-in (OAuth 2.0)", () => {
     const bad = await fetch(`${srv.url}/quickbooks/oauth2/v1/tokens/revoke`, { method: "POST", headers: { authorization: basic(main(), main().sb.publicKey, "lk_secret_deadbeefdeadbeef"), "content-type": "application/json" }, body: JSON.stringify({ token: "x" }) });
     expect(bad.status).toBe(401);
   });
+
+  it("revoking a token this sandbox never issued answers 400, as Intuit's revoke does when it fails", async () => {
+    for (const token of ["AB11never-issued-by-anyone", ""]) {
+      const r = await fetch(`${srv.url}/quickbooks/v2/oauth2/tokens/revoke`, { method: "POST", headers: { authorization: basic(main()), "content-type": "application/json", accept: "application/json" }, body: JSON.stringify({ token }) });
+      expect(r.status).toBe(400);
+      expect(await r.json()).toEqual({ error: "invalid_request" });
+    }
+    expect(sentences()).toContain("QuickBooks turned down a revoke request: it does not know that token");
+    expect(sentences()[0]).not.toBe("Your app disconnected from QuickBooks (revoked a token)");
+  });
 });
 
 /* ------------------------------------------------------------------ */
@@ -1060,28 +1241,125 @@ async function listen(b: Box) {
   srv.core.store.setWebhookTarget(b.sb.id, "quickbooks", rx.url);
   return rx;
 }
-const entitiesOf = (hit: { body: string }) => (JSON.parse(hit.body).eventNotifications[0].dataChangeEvent.entities as any[]).map((e) => `${e.name}.${e.operation}.${e.id}`);
+/** What a delivery announced, one entry per record: "qbo.invoice.created.v1#145" (CloudEvents type and the record's id). */
+const entitiesOf = (hit: { body: string }) => {
+  const body = JSON.parse(hit.body);
+  return Array.isArray(body) ? body.map((e: any) => `${e.type}#${e.intuitentityid}`) : [];
+};
+/** The same for the older format a sandbox with `legacyWebhooks` on gets: "Invoice.Create.145". */
+const legacyOf = (hit: { body: string }) => ((JSON.parse(hit.body).eventNotifications?.[0]?.dataChangeEvent.entities ?? []) as any[]).map((e) => `${e.name}.${e.operation}.${e.id}`);
+const useLegacy = (b: Box, on: boolean) =>
+  withLk(b, (lk) => {
+    lk.settings.legacyWebhooks = on;
+  });
 const hitFor = (rx: Awaited<ReturnType<typeof receiver>>, key: string) => waitFor(() => rx.hits.find((h) => entitiesOf(h).includes(key)));
 
 describe("QuickBooks: webhooks", () => {
-  it("sends Intuit's payload, signed in intuit-signature (base64 HMAC-SHA256 of the raw body, keyed with the verifier token)", async () => {
+  it("sends Intuit's CloudEvents payload, signed in intuit-signature (base64 HMAC-SHA256 of the raw body, keyed with the verifier token)", async () => {
     const b = main();
     const rx = await listen(b);
     const s = await setup(b, "Hooked Co");
     const inv = await invoiceFor(b, s, 64);
-    const hit = await hitFor(rx, `Invoice.Create.${inv.Id}`);
+    const hit = await hitFor(rx, `qbo.invoice.created.v1#${inv.Id}`);
     expect(hit.headers["content-type"]).toContain("application/json");
     const verifier = hookOf(b).secret;
     expect(hit.headers["intuit-signature"]).toBe(crypto.createHmac("sha256", verifier).update(hit.body).digest("base64"));
     expect(hit.headers["intuit-signature"]).not.toBe(crypto.createHmac("sha256", "someone-elses-token").update(hit.body).digest("base64"));
     const payload = JSON.parse(hit.body);
-    expect(payload).toEqual({ eventNotifications: [{ realmId: b.realm, dataChangeEvent: { entities: [{ name: "Invoice", id: inv.Id, operation: "Create", lastUpdated: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.000Z$/) }] } }] });
+    // a JSON array, one event per changed record, with the fields of Intuit's Configure webhooks page
+    expect(payload).toEqual([
+      {
+        specversion: "1.0",
+        id: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/),
+        source: expect.stringMatching(/^intuit\.[A-Za-z0-9+/]{43}=$/),
+        type: "qbo.invoice.created.v1",
+        datacontenttype: "application/json",
+        time: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/),
+        intuitentityid: inv.Id,
+        intuitaccountid: b.realm,
+        data: {},
+      },
+    ]);
+    expect(Math.abs(Date.parse(payload[0].time) - Date.now())).toBeLessThan(60_000);
+    expect(hit.body).not.toContain("eventNotifications");
     // a customer and an item were made first, each announced on its own
-    expect(rx.hits.some((h) => entitiesOf(h).includes(`Customer.Create.${s.customer.Id}`))).toBe(true);
+    expect(rx.hits.some((h) => entitiesOf(h).includes(`qbo.customer.created.v1#${s.customer.Id}`))).toBe(true);
     // Activity shows the webhook against the request that caused it
     const row = rows(b).find((r) => r.sentence.startsWith("Made invoice"))!;
     await waitFor(() => rows(b).find((r) => r.sentence.startsWith("Made invoice"))!.detail.webhooks[0]?.answered === 200);
-    expect(row.detail.webhooks[0]!.name).toBe("Invoice.Create");
+    expect(row.detail.webhooks[0]!.name).toBe("qbo.invoice.created.v1");
+    await rx.close();
+  });
+
+  it("every event has its own id, and one sandbox's events share a source", async () => {
+    const b = main();
+    const rx = await listen(b);
+    const r = await b.j(`${b.co}/batch`, { json: { BatchItemRequest: [{ bId: "1", operation: "create", Customer: { DisplayName: "Ce Id A" } }, { bId: "2", operation: "create", Customer: { DisplayName: "Ce Id B" } }] } });
+    const hit = await hitFor(rx, `qbo.customer.created.v1#${r.body.BatchItemResponse[0].Customer.Id}`);
+    const events = JSON.parse(hit.body) as any[];
+    expect(new Set(events.map((e) => e.id)).size).toBe(2);
+    expect(new Set(events.map((e) => e.source)).size).toBe(1);
+    expect(events.every((e) => e.intuitaccountid === b.realm)).toBe(true);
+    await rx.close();
+  });
+
+  it("with the legacyWebhooks setting on, sends the older eventNotifications format instead, signed the same way", async () => {
+    const b = fresh("qb-legacy");
+    expect(withLk(b, (lk) => ({ ...lk.settings }))).toEqual({ legacyWebhooks: false });
+    useLegacy(b, true);
+    const s = await setup(b, "Legacy Co");
+    const inv = await invoiceFor(b, s, 64);
+    const rx = await listen(b);
+    const pay = (await b.post("payment", { CustomerRef: { value: s.customer.Id }, TotalAmt: 64, Line: [{ Amount: 64, LinkedTxn: [{ TxnId: inv.Id, TxnType: "Invoice" }] }] })).Payment;
+    const hit = await waitFor(() => rx.hits.find((h) => legacyOf(h).includes(`Payment.Create.${pay.Id}`)));
+    expect(JSON.parse(hit.body)).toEqual({
+      eventNotifications: [
+        {
+          realmId: b.realm,
+          dataChangeEvent: {
+            entities: [
+              { name: "Payment", id: pay.Id, operation: "Create", lastUpdated: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.000Z$/) },
+              { name: "Invoice", id: inv.Id, operation: "Update", lastUpdated: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.000Z$/) },
+            ],
+          },
+        },
+      ],
+    });
+    expect(hit.headers["intuit-signature"]).toBe(crypto.createHmac("sha256", hookOf(b).secret).update(hit.body).digest("base64"));
+    await waitFor(() => rows(b).find((r) => r.sentence.startsWith("Recorded a $64.00 payment"))!.detail.webhooks[0]?.answered === 200);
+    expect(rows(b).find((r) => r.sentence.startsWith("Recorded a $64.00 payment"))!.detail.webhooks[0]!.name).toBe("Payment.Create");
+    // and back again
+    useLegacy(b, false);
+    const c = (await b.post("customer", { DisplayName: "Back To Cloud Co" })).Customer;
+    await hitFor(rx, `qbo.customer.created.v1#${c.Id}`);
+    await rx.close();
+  });
+
+  it("the legacyWebhooks setting is changed through the dashboard API, and takes true or false only", async () => {
+    const api = (path: string, init?: RequestInit) => fetch(`${srv.url}/_lookalyke/api${path}`, init);
+    const put = (patch: unknown) => api("/apps/quickbooks/settings", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ patch }) });
+    expect(await (await api("/apps/quickbooks/settings")).json()).toEqual({ legacyWebhooks: false });
+    const on = await put({ legacyWebhooks: true });
+    try {
+      expect(on.status).toBe(200);
+      expect(await on.json()).toEqual({ legacyWebhooks: true });
+      expect(withLk(main(), (lk) => lk.settings.legacyWebhooks)).toBe(true);
+      expect((await put({ legacyWebhooks: "yes" })).status).toBe(400);
+    } finally {
+      useLegacy(main(), false);
+    }
+  });
+
+  it("voiding an invoice that had a payment tells the app about the payment too", async () => {
+    const b = main();
+    const s = await setup(b, "Hook Unapply Co");
+    const inv = await invoiceFor(b, s, 90);
+    const pay = (await b.post("payment", { CustomerRef: { value: s.customer.Id }, TotalAmt: 40, Line: [{ Amount: 40, LinkedTxn: [{ TxnId: inv.Id, TxnType: "Invoice" }] }] })).Payment;
+    const cur = (await b.get("invoice", inv.Id)).Invoice;
+    const rx = await listen(b);
+    await b.j(`${b.co}/invoice?operation=void`, { json: { Id: inv.Id, SyncToken: cur.SyncToken } });
+    const hit = await hitFor(rx, `qbo.invoice.void.v1#${inv.Id}`);
+    expect(entitiesOf(hit)).toEqual([`qbo.invoice.void.v1#${inv.Id}`, `qbo.payment.updated.v1#${pay.Id}`]);
     await rx.close();
   });
 
@@ -1091,8 +1369,8 @@ describe("QuickBooks: webhooks", () => {
     const inv = await invoiceFor(b, s, 90);
     const rx = await listen(b);
     const pay = (await b.post("payment", { CustomerRef: { value: s.customer.Id }, TotalAmt: 90, Line: [{ Amount: 90, LinkedTxn: [{ TxnId: inv.Id, TxnType: "Invoice" }] }] })).Payment;
-    const hit = await hitFor(rx, `Payment.Create.${pay.Id}`);
-    expect(entitiesOf(hit)).toEqual([`Payment.Create.${pay.Id}`, `Invoice.Update.${inv.Id}`]);
+    const hit = await hitFor(rx, `qbo.payment.created.v1#${pay.Id}`);
+    expect(entitiesOf(hit)).toEqual([`qbo.payment.created.v1#${pay.Id}`, `qbo.invoice.updated.v1#${inv.Id}`]);
     await rx.close();
   });
 
@@ -1102,15 +1380,15 @@ describe("QuickBooks: webhooks", () => {
     const inv = await invoiceFor(b, s, 20);
     const rx = await listen(b);
     await b.post("invoice", { Id: inv.Id, SyncToken: "0", sparse: true, PrivateNote: "hi" });
-    await hitFor(rx, `Invoice.Update.${inv.Id}`);
+    await hitFor(rx, `qbo.invoice.updated.v1#${inv.Id}`);
     await b.j(`${b.co}/invoice/${inv.Id}/send?sendTo=a@b.example`, { method: "POST" });
-    await hitFor(rx, `Invoice.Emailed.${inv.Id}`);
+    await hitFor(rx, `qbo.invoice.emailed.v1#${inv.Id}`);
     const cur = (await b.get("invoice", inv.Id)).Invoice;
     await b.j(`${b.co}/invoice?operation=void`, { json: { Id: inv.Id, SyncToken: cur.SyncToken } });
-    await hitFor(rx, `Invoice.Void.${inv.Id}`);
+    await hitFor(rx, `qbo.invoice.void.v1#${inv.Id}`);
     const gone = await invoiceFor(b, s, 5);
     await b.j(`${b.co}/invoice?operation=delete`, { json: { Id: gone.Id, SyncToken: "0" } });
-    await hitFor(rx, `Invoice.Delete.${gone.Id}`);
+    await hitFor(rx, `qbo.invoice.deleted.v1#${gone.Id}`);
     await rx.close();
   });
 
@@ -1118,7 +1396,7 @@ describe("QuickBooks: webhooks", () => {
     const b = main();
     const rx = await listen(b);
     const r = await b.j(`${b.co}/batch`, { json: { BatchItemRequest: [{ bId: "1", operation: "create", Customer: { DisplayName: "Batch Hook A" } }, { bId: "2", operation: "create", Customer: { DisplayName: "Batch Hook B" } }] } });
-    const ids = r.body.BatchItemResponse.map((x: any) => `Customer.Create.${x.Customer.Id}`);
+    const ids = r.body.BatchItemResponse.map((x: any) => `qbo.customer.created.v1#${x.Customer.Id}`);
     const hit = await hitFor(rx, ids[0]);
     expect(entitiesOf(hit)).toEqual(ids);
     await rx.close();
@@ -1130,7 +1408,7 @@ describe("QuickBooks: webhooks", () => {
     const rx = await receiver(() => (++n === 1 ? 500 : 200));
     srv.core.store.setWebhookTarget(b.sb.id, "quickbooks", rx.url);
     const c = (await b.post("customer", { DisplayName: "Retry Hook Co" })).Customer;
-    await waitFor(() => rx.hits.filter((h) => entitiesOf(h).includes(`Customer.Create.${c.Id}`)).length >= 2);
+    await waitFor(() => rx.hits.filter((h) => entitiesOf(h).includes(`qbo.customer.created.v1#${c.Id}`)).length >= 2);
     await rx.close();
   });
 
@@ -1244,10 +1522,10 @@ describe("QuickBooks: the trigger 'A customer pays an invoice'", () => {
     const payment = (await b.get("payment", open.LinkedTxn[0].TxnId)).Payment;
     expect(payment).toMatchObject({ TotalAmt: 1240, CustomerRef: { name: "Maple Ridge HOA" }, UnappliedAmt: 0 });
     expect((await b.query("select * from Customer where DisplayName = 'Maple Ridge HOA'")).Customer[0].Balance).toBe(0);
-    const hit = await hitFor(rx, `Payment.Create.${payment.Id}`);
-    expect(entitiesOf(hit)).toEqual([`Payment.Create.${payment.Id}`, `Invoice.Update.${open.Id}`]);
+    const hit = await hitFor(rx, `qbo.payment.created.v1#${payment.Id}`);
+    expect(entitiesOf(hit)).toEqual([`qbo.payment.created.v1#${payment.Id}`, `qbo.invoice.updated.v1#${open.Id}`]);
     expect(hit.headers["intuit-signature"]).toBe(crypto.createHmac("sha256", hookOf(b).secret).update(hit.body).digest("base64"));
-    expect(JSON.parse(hit.body).eventNotifications[0].realmId).toBe(b.realm);
+    expect(JSON.parse(hit.body).every((e: any) => e.intuitaccountid === b.realm)).toBe(true);
     // next time it is the next oldest
     const next = await trigger(b, "customer-pays-invoice");
     expect(next.message).toContain("Redwood Plumbing paid $2,050.00 on invoice #1021");
@@ -1293,7 +1571,10 @@ describe("QuickBooks: saved data, app details", () => {
   });
 
   it("declares its events, notes and seed for the dashboard", () => {
+    expect(quickbooksApp.events).toEqual(expect.arrayContaining(["qbo.invoice.created.v1", "qbo.invoice.updated.v1", "qbo.invoice.deleted.v1", "qbo.invoice.void.v1", "qbo.invoice.emailed.v1", "qbo.payment.created.v1", "qbo.payment.void.v1", "qbo.customer.created.v1"]));
+    // the names a sandbox with legacyWebhooks on sends are listed too
     expect(quickbooksApp.events).toEqual(expect.arrayContaining(["Invoice.Create", "Invoice.Update", "Invoice.Delete", "Invoice.Void", "Invoice.Emailed", "Payment.Create", "Customer.Create"]));
+    expect(new Set(quickbooksApp.events).size).toBe(quickbooksApp.events!.length);
     expect(quickbooksApp.notes!.length).toBeGreaterThanOrEqual(5);
     expect(quickbooksApp.seeds).toHaveProperty("busy-spring-week");
     expect(quickbooksApp).toMatchObject({ id: "quickbooks", path: "/quickbooks", category: "Accounting" });
@@ -1316,7 +1597,7 @@ describe("QuickBooks: keys stay out of the logs, the saved records and the answe
     const tokens = JSON.parse(answers[0]!);
     answers.push(await (await tokenCall(b, { grant_type: "refresh_token", refresh_token: tokens.refresh_token })).text());
     await fetch(`${srv.url}/quickbooks/oauth2/v1/tokens/revoke`, { method: "POST", headers: { authorization: basic(b), "content-type": "application/json" }, body: JSON.stringify({ token: tokens.refresh_token, client_secret: b.sb.secretKey }) });
-    await hitFor(rx, `Invoice.Create.${inv.Id}`);
+    await hitFor(rx, `qbo.invoice.created.v1#${inv.Id}`);
     answers.push(JSON.stringify(await b.get("invoice", inv.Id)), JSON.stringify(await b.get("companyinfo", b.realm)));
     answers.push(...rx.hits.map((h) => h.body));
     await rx.close();

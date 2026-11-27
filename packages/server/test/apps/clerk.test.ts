@@ -1,4 +1,4 @@
-import { createClerkClient } from "@clerk/backend";
+import { createClerkClient, verifyToken } from "@clerk/backend";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -101,15 +101,149 @@ describe("Clerk: writes", () => {
     const claims = JSON.parse(Buffer.from(p, "base64url").toString());
     expect(claims).toMatchObject({ sub: dana.id, sid: session.id, iss: base() });
   });
+
+  it("@clerk/backend's verifyToken accepts a session token, which is version 2 with the organization in `o`", async () => {
+    const dana = (await clerk.users.getUserList({ emailAddress: ["dana@example.com"] })).data[0]!;
+    const session = await clerk.sessions.createSession({ userId: dana.id });
+    const token = await clerk.sessions.getToken(session.id, "");
+    // the header says which kind of token it is; the SDK refuses one that does not
+    expect(JSON.parse(Buffer.from(token.jwt.split(".")[0]!, "base64url").toString())).toMatchObject({ alg: "RS256", typ: "JWT", cat: "cl_B7d4PD111AAA" });
+    const claims = (await verifyToken(token.jwt, { secretKey: key(), apiUrl: base() })) as any;
+    expect(claims).toMatchObject({ sub: dana.id, sid: session.id, iss: base(), v: 2, jti: expect.any(String) });
+    expect(claims.exp - claims.iat).toBe(3600);
+    // dana made Maple Crew, so she is its admin: the role has no `org:` prefix, the permissions are fea / per / fpm
+    expect(claims.o).toMatchObject({ id: expect.stringMatching(/^org_/), slg: "maple-crew", rol: "admin" });
+    expect(claims.fea.split(",")).toContain("o:sys_memberships");
+    expect(claims.o.per.split(",")).toEqual(expect.arrayContaining(["manage", "read"]));
+    expect(claims.o.fpm.split(",")).toHaveLength(claims.fea.split(",").length);
+    expect(claims.org_id).toBeUndefined();
+    // a lifetime the app asks for, and a token from a JWT template (its own kind, which verifyToken also accepts)
+    const short = (await verifyToken((await clerk.sessions.getToken(session.id, "", 120)).jwt, { secretKey: key(), apiUrl: base() })) as any;
+    expect(short.exp - short.iat).toBe(120);
+    const templated = await clerk.sessions.getToken(session.id, "supabase");
+    expect(JSON.parse(Buffer.from(templated.jwt.split(".")[0]!, "base64url").toString()).cat).toBe("cl_B7d4PD222AAA");
+    expect(await verifyToken(templated.jwt, { secretKey: key(), apiUrl: base() })).toMatchObject({ sub: dana.id });
+  });
+
+  it("authenticateRequest signs in a Bearer session token, given a publishable key in Clerk's own format", async () => {
+    // pk_test_ + base64("<Frontend API host>$"): the sandbox's public key is not one, so make one from this server's host
+    const publishableKey = `pk_test_${Buffer.from(`${new URL(srv.url).host}$`).toString("base64")}`;
+    const withKey = createClerkClient({ secretKey: key(), publishableKey, apiUrl: base() });
+    const dana = (await clerk.users.getUserList({ emailAddress: ["dana@example.com"] })).data[0]!;
+    const session = await clerk.sessions.createSession({ userId: dana.id });
+    const token = await clerk.sessions.getToken(session.id, "");
+    const state = await withKey.authenticateRequest(new Request("http://app.local/api/me", { headers: { authorization: `Bearer ${token.jwt}` } }));
+    expect(state.status).toBe("signed-in");
+    expect(state.toAuth()).toMatchObject({ userId: dana.id, sessionId: session.id, orgSlug: "maple-crew", orgRole: "org:admin" });
+    expect((state.toAuth() as any).orgPermissions).toEqual(expect.arrayContaining(["org:sys_memberships:manage", "org:sys_profile:delete"]));
+    const notKey = createClerkClient({ secretKey: key(), publishableKey: srv.sandbox.publicKey, apiUrl: base() });
+    await expect(notKey.authenticateRequest(new Request("http://app.local/api/me", { headers: { authorization: `Bearer ${token.jwt}` } }))).rejects.toThrow(/Publishable key not valid/);
+  });
+
+  it("timestamps are milliseconds, as Clerk's are", async () => {
+    const dana = (await clerk.users.getUserList({ emailAddress: ["dana@example.com"] })).data[0]!;
+    expect(Math.abs(dana.createdAt - Date.now())).toBeLessThan(120_000);
+    const raw = (await (await call(`/v1/users/${dana.id}`)).json()) as any;
+    expect(raw.created_at).toBeGreaterThan(1e12);
+    expect(raw.email_addresses[0].created_at).toBeGreaterThan(1e12);
+    const session = await clerk.sessions.createSession({ userId: dana.id });
+    expect(session.expireAt).toBeGreaterThan(Date.now());
+    expect(session.expireAt).toBeLessThan(Date.now() + 400 * 86_400_000);
+  });
+
+  it("metadata: PATCH deep-merges and null removes a key, PUT replaces, and plain PATCH leaves metadata alone (API version 2026-05-12)", async () => {
+    const u = await clerk.users.createUser({ emailAddress: ["meta@example.com"], publicMetadata: { plan: { name: "pro", seats: 3 }, keep: true } });
+    const merged = await clerk.users.updateUserMetadata(u.id, { publicMetadata: { plan: { seats: 5 }, keep: null } as any });
+    expect(merged.publicMetadata).toEqual({ plan: { name: "pro", seats: 5 } });
+    const replaced = await clerk.users.replaceUserMetadata(u.id, { publicMetadata: { only: "this" } });
+    expect(replaced.publicMetadata).toEqual({ only: "this" });
+    // the general update no longer takes metadata...
+    const plain = (await (await call(`/v1/users/${u.id}`, { method: "PATCH", json: { first_name: "Meta", public_metadata: { ignored: true } } })).json()) as any;
+    expect(plain).toMatchObject({ first_name: "Meta", public_metadata: { only: "this" } });
+    // ...unless the request asks for the API as it was before
+    const old = (await (await call(`/v1/users/${u.id}`, { method: "PATCH", headers: { "clerk-api-version": "2025-11-10" }, json: { public_metadata: { old: true } } })).json()) as any;
+    expect(old.public_metadata).toEqual({ old: true });
+    // organizations have the same pair of endpoints
+    const dana = (await clerk.users.getUserList({ emailAddress: ["dana@example.com"] })).data[0]!;
+    const org = await clerk.organizations.createOrganization({ name: "Meta Crew", createdBy: dana.id });
+    expect((await clerk.organizations.replaceOrganizationMetadata(org.id, { publicMetadata: { tier: { name: "gold", perks: 2 } } })).publicMetadata).toEqual({ tier: { name: "gold", perks: 2 } });
+    expect((await clerk.organizations.updateOrganizationMetadata(org.id, { publicMetadata: { tier: { perks: 3 } } })).publicMetadata).toEqual({ tier: { name: "gold", perks: 3 } });
+    expect((await clerk.organizations.updateOrganization(org.id, { name: "Meta Crew 2" })).name).toBe("Meta Crew 2");
+    await clerk.users.deleteUser(u.id);
+  });
+
+  it("invites several people to an organization in one call, and removing a member answers the membership", async () => {
+    const dana = (await clerk.users.getUserList({ emailAddress: ["dana@example.com"] })).data[0]!;
+    const org = await clerk.organizations.createOrganization({ name: "Bulk Crew", createdBy: dana.id });
+    const invited = await clerk.organizations.createOrganizationInvitationBulk(org.id, [
+      { emailAddress: "one@example.com", role: "org:member", inviterUserId: dana.id },
+      { emailAddress: "two@example.com", role: "org:admin", inviterUserId: dana.id },
+    ]);
+    expect(invited.totalCount).toBe(2);
+    expect(invited.data.map((i) => [i.emailAddress, i.role])).toEqual([["one@example.com", "org:member"], ["two@example.com", "org:admin"]]);
+    const sam = (await clerk.users.getUserList({ emailAddress: ["sam@example.com"] })).data[0]!;
+    await clerk.organizations.createOrganizationMembership({ organizationId: org.id, userId: sam.id, role: "org:member" });
+    // adding the same person again is Clerk's 400
+    const again = await call(`/v1/organizations/${org.id}/memberships`, { method: "POST", json: { user_id: sam.id, role: "org:member" } });
+    expect(again.status).toBe(400);
+    expect(((await again.json()) as any).errors[0]).toMatchObject({ code: "already_a_member_in_organization", message: "already a member" });
+    const gone = await clerk.organizations.deleteOrganizationMembership({ organizationId: org.id, userId: sam.id });
+    expect(gone).toMatchObject({ role: "org:member", organization: { id: org.id }, publicUserData: { userId: sam.id } });
+    expect((await clerk.organizations.getOrganizationMembershipList({ organizationId: org.id })).totalCount).toBe(1);
+  });
+
+  it("filters the user list by id, external id, username, organization and banned, and counts the same way", async () => {
+    const ext = await clerk.users.createUser({ emailAddress: ["ext@example.com"], externalId: "crm_42", username: "ext_user" });
+    const dana = (await clerk.users.getUserList({ emailAddress: ["dana@example.com"] })).data[0]!;
+    expect((await clerk.users.getUserList({ externalId: ["crm_42"] })).data.map((u) => u.id)).toEqual([ext.id]);
+    expect(await clerk.users.getCount({ externalId: ["crm_42"] })).toBe(1);
+    expect((await clerk.users.getUserList({ userId: [dana.id, ext.id] })).data.map((u) => u.id).sort()).toEqual([dana.id, ext.id].sort());
+    expect((await clerk.users.getUserList({ userId: [`-${ext.id}`] })).data.map((u) => u.id)).not.toContain(ext.id);
+    expect((await clerk.users.getUserList({ username: ["ext_user"] })).data.map((u) => u.id)).toEqual([ext.id]);
+    const org = (await clerk.organizations.getOrganizationList({ query: "Maple Crew" })).data[0]!;
+    const inOrg = (await clerk.users.getUserList({ organizationId: [org.id] })).data.map((u) => u.id);
+    expect(inOrg).toContain(dana.id);
+    expect(inOrg).not.toContain(ext.id);
+    await clerk.users.banUser(ext.id);
+    expect((await clerk.users.getUserList({ banned: true } as any)).data.map((u) => u.id)).toEqual([ext.id]);
+    await clerk.users.deleteUser(ext.id);
+  });
+
+  it("checks a password: right is { verified: true }, wrong is Clerk's 422 incorrect_password", async () => {
+    const u = await clerk.users.createUser({ emailAddress: ["pw@example.com"], password: "correct-horse-battery" });
+    expect(await clerk.users.verifyPassword({ userId: u.id, password: "correct-horse-battery" })).toEqual({ verified: true });
+    await expect(clerk.users.verifyPassword({ userId: u.id, password: "nope" })).rejects.toMatchObject({ status: 422, errors: [{ code: "incorrect_password" }] });
+    await clerk.users.deleteUser(u.id);
+  });
+
+  it("lists sessions as a bare array, or wrapped when paginated=true is sent (as the SDK does)", async () => {
+    const dana = (await clerk.users.getUserList({ emailAddress: ["dana@example.com"] })).data[0]!;
+    const bare = (await (await call(`/v1/sessions?user_id=${dana.id}`)).json()) as any;
+    expect(Array.isArray(bare)).toBe(true);
+    expect(bare[0]).toMatchObject({ object: "session", user_id: dana.id });
+    const wrapped = (await (await call(`/v1/sessions?user_id=${dana.id}&paginated=true`)).json()) as any;
+    expect(wrapped.total_count).toBe(bare.length);
+    expect((await clerk.sessions.getSessionList({ userId: dana.id })).totalCount).toBe(bare.length);
+  });
 });
 
 describe("Clerk: errors", () => {
   it("a wrong key is refused in Clerk's shape, and the SDK raises it", async () => {
     const r = await call("/v1/users", { token: "lk_secret_deadbeefdeadbeef" });
     expect(r.status).toBe(401);
-    expect(await r.json()).toMatchObject({ errors: [{ message: "Invalid authentication", long_message: expect.stringContaining("Invalid API key"), code: "authentication_invalid", meta: {} }], clerk_trace_id: expect.any(String) });
+    // Clerk's code and words for a key it does not know; the long message is Lookalyke's hint
+    expect(await r.json()).toMatchObject({ errors: [{ message: "The provided Clerk Secret Key is invalid. Make sure that your Clerk Secret Key is correct.", long_message: expect.stringContaining("Invalid API key"), code: "clerk_key_invalid", meta: {} }], clerk_trace_id: expect.any(String) });
     const bad = createClerkClient({ secretKey: "sk_test_nope", apiUrl: base() });
-    await expect(bad.users.getUserList()).rejects.toMatchObject({ status: 401, errors: [{ code: "authentication_invalid" }] });
+    await expect(bad.users.getUserList()).rejects.toMatchObject({ status: 401, errors: [{ code: "clerk_key_invalid" }] });
+    const none = await call("/v1/users", { token: "" });
+    expect(none.status).toBe(401);
+    expect(((await none.json()) as any).errors[0]).toMatchObject({ code: "authorization_header_format_invalid", message: "Invalid Authorization header format" });
+  });
+
+  it("a path nothing answers is Clerk's 404, not the plugin's", async () => {
+    const r = await call("/v1/nothing_here");
+    expect(r.status).toBe(404);
+    expect(await r.json()).toEqual({ errors: [{ message: "not found", long_message: "Resource not found", code: "resource_not_found", meta: {} }], clerk_trace_id: expect.any(String) });
   });
 
   it("a missing user is Clerk's 404 with a snake_case code and a trace id", async () => {
@@ -250,6 +384,11 @@ describe("Clerk: webhooks", () => {
       await clerk.organizations.createOrganizationMembership({ organizationId: org.id, userId: sam.id, role: "org:member" });
       const m = await waitFor(() => rx.hits.find((h) => JSON.parse(h.body).type === "organizationMembership.created"));
       expect(JSON.parse(m.body).data).toMatchObject({ role: "org:member", organization: { name: "Hooked Crew" } });
+      expect(JSON.parse(m.body).data.created_at).toBeGreaterThan(1e12); // milliseconds, like the API's answers
+      // removing the member sends the membership itself, not a "deleted object" stub
+      await clerk.organizations.deleteOrganizationMembership({ organizationId: org.id, userId: sam.id });
+      const gone = await waitFor(() => rx.hits.find((h) => JSON.parse(h.body).type === "organizationMembership.deleted"));
+      expect(JSON.parse(gone.body).data).toMatchObject({ object: "organization_membership", role: "org:member", organization: { name: "Hooked Crew" }, public_user_data: { user_id: sam.id } });
     } finally {
       await new Promise((r) => setTimeout(r, 100));
       await rx.close();
@@ -319,7 +458,7 @@ describe("Clerk: Clerk as an OAuth provider", () => {
   it("a client id from another sandbox cannot reach this one", async () => {
     const r = await fetch(`${base()}/oauth/authorize?client_id=lookalyke-000000000000&redirect_uri=${encodeURIComponent(redirect)}`);
     expect(r.status).toBe(401);
-    expect(((await r.json()) as any).errors[0].code).toBe("authentication_invalid");
+    expect(((await r.json()) as any).errors[0].code).toBe("authorization_header_format_invalid");
   });
 
   it("signs in end to end: code, token (secret in the body), the userinfo of that person, and it survives a rebuild", async () => {

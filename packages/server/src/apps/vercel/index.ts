@@ -15,25 +15,68 @@ const codeFor = (status: number) => CODES[status] ?? (status >= 500 ? "internal_
 
 const RESOURCE_CONFIG = { fluid: false, functionDefaultTimeout: 10, functionDefaultMemoryType: "standard", functionZeroConfigFailover: false, elasticConcurrencyEnabled: false, buildMachineType: "standard", functionDefaultRegions: ["iad1"] };
 
+/**
+ * The plugin writes `null` for what a record doesn't have. Vercel's API description gives these fields no null (a
+ * project with no Git repository has no `link` at all), so they are left out instead.
+ */
+function dropNulls<T extends Record<string, unknown>>(o: T, keys: string[]): T {
+  const out: Record<string, unknown> = { ...o };
+  for (const k of keys) if (out[k] === null) delete out[k];
+  return out as T;
+}
+const PROJECT_NO_NULL = ["link", "tier", "webAnalytics", "speedInsights", "oidcTokenConfig", "autoAssignCustomDomainsUpdatedBy"];
+const DEPLOYMENT_NO_NULL = ["gitSource", "errorCode", "canceledAt", "readySubstate"];
+const ENV_NO_NULL = ["gitBranch"];
+const fillEnv = (e: any) => (e && typeof e === "object" ? dropNulls({ securityIssues: [], ...e }, ENV_NO_NULL) : e);
+
 /** Fields real Vercel always sends that the plugin leaves out, and that Vercel's own SDK refuses a project without. */
 function fillProject(p: any): any {
   if (!p || typeof p !== "object" || typeof p.name !== "string" || typeof p.accountId !== "string") return p;
-  return {
-    alias: [],
-    defaultResourceConfig: RESOURCE_CONFIG,
-    resourceConfig: RESOURCE_CONFIG,
-    deploymentExpiration: { expirationDays: 180, expirationDaysProduction: 365, expirationDaysCanceled: 30, expirationDaysErrored: 30 },
-    env: [],
-    ...p,
-    tier: p.tier === "critical" || p.tier === "priority" ? p.tier : null,
-    latestDeployments: Array.isArray(p.latestDeployments) ? p.latestDeployments.map(fillRef) : p.latestDeployments,
-    targets: p.targets && typeof p.targets === "object" ? Object.fromEntries(Object.entries(p.targets).map(([k, v]) => [k, fillRef(v)])) : p.targets,
-  };
+  return dropNulls(
+    {
+      alias: [],
+      defaultResourceConfig: RESOURCE_CONFIG,
+      resourceConfig: RESOURCE_CONFIG,
+      deploymentExpiration: { expirationDays: 180, expirationDaysProduction: 365, expirationDaysCanceled: 30, expirationDaysErrored: 30 },
+      ...p,
+      // The plugin files a project under its plan ("hobby"); Vercel's `tier` is only ever "critical" or "priority".
+      tier: p.tier === "critical" || p.tier === "priority" ? p.tier : null,
+      // A project that never chose a region runs its functions in Vercel's default one.
+      serverlessFunctionRegion: p.serverlessFunctionRegion ?? "iad1",
+      env: Array.isArray(p.env) ? p.env.map(fillEnv) : [],
+      latestDeployments: Array.isArray(p.latestDeployments) ? p.latestDeployments.map((r: any) => fillRef(r, p.name)) : p.latestDeployments,
+      targets: p.targets && typeof p.targets === "object" ? Object.fromEntries(Object.entries(p.targets).map(([k, v]) => [k, fillRef(v, p.name)])) : p.targets,
+    },
+    PROJECT_NO_NULL,
+  );
 }
 
-/** A project's latest-deployment entries carry the fields Vercel lists them with. */
-function fillRef(r: any): any {
-  return r && typeof r === "object" && typeof r.id === "string" ? { plan: "hobby", type: "LAMBDAS", readyState: r.state, ...r } : r;
+/**
+ * A project's latest-deployment entries carry the fields Vercel lists them with: the project's name, the deployment's
+ * host name without the domain, where it was made, and whether it is private. `creator` may be null there.
+ */
+function fillRef(r: any, projectName: string): any {
+  if (!r || typeof r !== "object" || typeof r.id !== "string") return r;
+  return { plan: "hobby", type: "LAMBDAS", readyState: r.state, name: projectName, private: true, createdIn: "iad1", creator: null, deploymentHostname: String(r.url ?? "").split(".")[0], ...r };
+}
+
+/**
+ * A team as Vercel answers it in full (`limited: false`): its deployment-protection default for new projects
+ * (Standard Protection when none was saved), where its directory sync comes from, and a `membership` that says when
+ * the caller joined (`created` and `createdAt`, the same instant).
+ */
+function fillTeam(t: any): any {
+  if (!t || typeof t !== "object" || typeof t.id !== "string" || typeof t.slug !== "string") return t;
+  const out = { limited: false, directorySyncSource: "none", defaultDeploymentProtection: { passwordProtection: null, ssoProtection: { deploymentType: "prod_deployment_urls_and_all_previews" } }, ...t };
+  if (!t.membership || typeof t.membership !== "object") return out;
+  const joined = t.membership.createdAt ?? t.membership.created ?? t.createdAt ?? t.created;
+  return typeof joined === "number" ? { ...out, membership: { created: joined, createdAt: joined, ...t.membership } } : out;
+}
+
+/** A row of GET /v6|v7/deployments: Vercel lists each with `createdAt` (the same instant as `created`) and an `inspectorUrl`. */
+function fillListed(d: any): any {
+  if (!d || typeof d !== "object" || typeof d.uid !== "string") return d;
+  return { createdAt: d.created, inspectorUrl: null, ...(d.target === "preview" ? { ...d, target: null } : d) };
 }
 
 /** Same for a deployment (`status`, `build`, `env`, `projectSettings`); a preview deployment has `target: null`, as on Vercel. */
@@ -42,7 +85,7 @@ function fillDeployment(d: any): any {
   const start = d.buildingAt ?? d.createdAt;
   const end = d.readyAt ?? undefined;
   if (d.target === "preview") d = { ...d, target: null };
-  return { status: d.readyState, duration: { startTime: start, ...(end ? { endTime: end, timeToReady: end - start } : {}) }, build: { env: [] }, env: [], projectSettings: {}, public: false, ownerId: d.creator?.uid ?? null, isInSystemBuildsQueue: false, createdIn: d.regions?.[0] ?? "iad1", ...d };
+  return dropNulls({ status: d.readyState, duration: { startTime: start, ...(end ? { endTime: end, timeToReady: end - start } : {}) }, build: { env: [] }, env: [], projectSettings: {}, public: false, ownerId: d.creator?.uid ?? null, isInSystemBuildsQueue: false, isInConcurrentBuildsQueue: false, buildSkipped: false, version: 2, createdIn: d.regions?.[0] ?? "iad1", ...d }, DEPLOYMENT_NO_NULL);
 }
 
 /**
@@ -149,7 +192,9 @@ async function fillShapes(res: Response, method: string, path: string): Promise<
   const deploymentRoute = /^\/v13\/deployments(\/[^/]+)?$/.test(path);
   const deploymentList = /^\/v(6|7)\/deployments$/.test(path);
   const envRoute = /^\/v10\/projects\/[^/]+\/env$/.test(path);
-  if (!projectRoute && !deploymentRoute && !deploymentList && !envRoute) return res;
+  const userRoute = path === "/v2/user";
+  const teamRoute = /^\/v2\/teams(\/[^/]+)?$/.test(path);
+  if (!projectRoute && !deploymentRoute && !deploymentList && !envRoute && !userRoute && !teamRoute) return res;
   let j: any;
   try {
     j = JSON.parse(await res.clone().text());
@@ -157,12 +202,15 @@ async function fillShapes(res: Response, method: string, path: string): Promise<
     return res;
   }
   if (projectRoute) j = Array.isArray(j?.projects) ? { ...j, projects: j.projects.map(fillProject) } : fillProject(j);
-  else if (deploymentList) j = Array.isArray(j?.deployments) ? { ...j, deployments: j.deployments.map((d: any) => (d?.target === "preview" ? { ...d, target: null } : d)) } : j;
+  else if (deploymentList) j = Array.isArray(j?.deployments) ? { ...j, deployments: j.deployments.map(fillListed) } : j;
+  // Vercel's user always says whether a paid-plan trial is on offer.
+  else if (userRoute) j = j?.user && typeof j.user === "object" ? { ...j, user: { hasTrialAvailable: false, ...j.user } } : j;
+  else if (teamRoute) j = Array.isArray(j?.teams) ? { ...j, teams: j.teams.map(fillTeam) } : fillTeam(j);
   else if (envRoute && method === "POST" && Array.isArray(j?.envs)) {
     // Creating variables answers 201 with { created, failed } (one object for one variable, a list for several).
-    const made = j.envs.map((e: any) => ({ securityIssues: [], ...e }));
+    const made = j.envs.map(fillEnv);
     return new Response(JSON.stringify({ created: made.length === 1 ? made[0] : made, failed: [] }), { status: 201, headers: res.headers });
-  } else if (envRoute) j = Array.isArray(j?.envs) ? { ...j, envs: j.envs.map((e: any) => ({ securityIssues: [], ...e })) } : j;
+  } else if (envRoute) j = Array.isArray(j?.envs) ? { ...j, envs: j.envs.map(fillEnv) } : j;
   else j = fillDeployment(j);
   return withResponseBody(res, JSON.stringify(j));
 }

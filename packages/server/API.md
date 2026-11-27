@@ -96,7 +96,7 @@ challenge works once, also when the try failed.
   connected: { at: number; from: string } | null,   // newest request that came from the user's app
   counts: Record<string, number>,         // requests in the last 24 hours per app id, and "google:gemini" per part (requests only; webhook deliveries are rows in `events`)
   events: ActivityEvent[],                // newest first, 500 max (Activity DTO; see src/activity.ts)
-  appsKnown: Array<{ id: string; name: string; path: string; community: boolean; triggers: Array<{id,label,hint}> }>,   // all 21 apps; a hint is read from the app's records, and is "" for an app that is off
+  appsKnown: Array<{ id: string; name: string; path: string; community: boolean; triggers: Array<{id,label,hint}> }>,   // all 27 apps; a hint is read from the app's records, and is "" for an app that is off
   people?: Person[], invites?: Invite[]   // only for account sessions
 }
 ```
@@ -140,7 +140,7 @@ Events:
 | `POST /seeds` | `{ name? }` saves what is there now as starting data -> `SeedInfo` (no name: "My data N"; a blank name is 400; the same name replaces the earlier save) |
 | `PUT /apps/:id/webhook-target` | `{ url: string }` ("" clears) -> `{ target: string }` ("" when cleared). The URL must be http/https; the allowlist is checked on send, not here. |
 | `POST /apps/:id/webhook-secret/rotate` | -> `{ secret }` |
-| `GET /connect/:app` | `{ appId, appName, appPath, fields: Array<{ id, part?, label, hint?, env?, secret, changeInSetup, value }>, env: string, tryIt: string, tryNote: string, usesSharedUrl: boolean }`, real values (the dashboard masks them; copy copies the real one): the dashboard's `ResolvedConnect` plus `env`. Fields of a Google part that is off are left out. Built by `src/connect.ts`; `test/connect.test.ts` checks it against the dashboard's catalog for all 21 apps, and runs every `tryIt` against the real fake. |
+| `GET /connect/:app` | `{ appId, appName, appPath, fields: Array<{ id, part?, label, hint?, env?, secret, changeInSetup, value }>, env: string, tryIt: string, tryNote: string, usesSharedUrl: boolean }`, real values (the dashboard masks them; copy copies the real one): the dashboard's `ResolvedConnect` plus `env`. Fields of a Google part that is off are left out. Built by `src/connect.ts`; `test/connect.test.ts` checks it against the dashboard's catalog for all 27 apps, and runs every `tryIt` against the real fake. |
 | `GET /connect` | `{ apps: ConnectDto[], env: string }`: the same for every app that is on, in sidebar order, and one `.env` text for all of them (`lookalyke env --all`) |
 
 ## Global (not sandbox-scoped)

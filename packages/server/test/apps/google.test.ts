@@ -177,11 +177,17 @@ describe("Google Sign-in", () => {
   it("answers userinfo for a token (Bearer or ?access_token=), limited by the scopes", async () => {
     const full = await signIn();
     const r = await fetch(`${base()}/userinfo`, { headers: { authorization: `Bearer ${full.access_token}` } });
-    expect(await jsonOf(r)).toMatchObject({ email: "dana@example.com", email_verified: true, name: "Dana Whitfield", given_name: "Dana", family_name: "Whitfield" });
+    const oidc = await jsonOf(r);
+    expect(oidc).toMatchObject({ email: "dana@example.com", email_verified: true, name: "Dana Whitfield", given_name: "Dana", family_name: "Whitfield" });
+    // Google stopped sending `locale`; its discovery document no longer lists the claim.
+    expect(oidc).not.toHaveProperty("locale");
     const viaQuery = await fetch(`${base()}/oauth2/v2/userinfo?access_token=${encodeURIComponent(full.access_token)}`);
     const legacy = await jsonOf(viaQuery);
     expect(legacy).toMatchObject({ email: "dana@example.com", verified_email: true });
-    expect(legacy.id).toBe(legacy.sub);
+    // The OAuth2 v2 API has its own names (`id`, `verified_email`), not the OpenID Connect claims.
+    expect(legacy.id).toBe(oidc.sub);
+    expect(legacy).not.toHaveProperty("sub");
+    expect(legacy).not.toHaveProperty("email_verified");
     const idOnly = await signIn({ scope: "openid" });
     const slim = await jsonOf(await fetch(`${base()}/userinfo`, { headers: { authorization: `Bearer ${idOnly.access_token}` } }));
     expect(slim.sub).toMatch(/^\d{21}$/);
@@ -695,26 +701,26 @@ async function setRules(rules: unknown[]) {
 describe("Google Gemini (through @google/genai)", () => {
   it("generates content: text, usage and a plain sentence for Activity", async () => {
     const ai = gemini();
-    const r = await ai.models.generateContent({ model: "gemini-2.5-flash", contents: "Summarize this estimate: roof repair, $5,420" });
+    const r = await ai.models.generateContent({ model: "gemini-3.8-flash", contents: "Summarize this estimate: roof repair, $5,420" });
     expect(r.text).toContain("roof repair");
     expect(r.candidates?.[0]?.finishReason).toBe("STOP");
     expect(r.candidates?.[0]?.content?.role).toBe("model");
     expect(r.usageMetadata?.promptTokenCount).toBeGreaterThan(0);
     expect(r.usageMetadata?.totalTokenCount).toBe((r.usageMetadata?.promptTokenCount ?? 0) + (r.usageMetadata?.candidatesTokenCount ?? 0));
-    expect(r.modelVersion).toBe("gemini-2.5-flash");
+    expect(r.modelVersion).toBe("gemini-3.8-flash");
     const row = latest();
     expect(row.sentence).toMatch(/^Gemini answered in \d\.\d s$/);
     expect(row.title).toBe("Generate content");
     expect(row.tag).toBe("ai");
     expect(row.part).toBe("gemini");
-    expect(row.path).toMatch(/^\/v1(beta)?\/models\/gemini-2\.5-flash:generateContent$/); // the SDK picks the API version
+    expect(row.path).toMatch(/^\/v1(beta)?\/models\/gemini-3\.8-flash:generateContent$/); // the SDK picks the API version
     expect(row.detail.sent).toContain("roof repair");
     expect(JSON.stringify(row)).not.toContain(key());
   });
 
   it("takes a system instruction and a conversation", async () => {
     const r = await gemini().models.generateContent({
-      model: "gemini-2.5-flash",
+      model: "gemini-3.8-flash",
       contents: [
         { role: "user", parts: [{ text: "My name is Dana." }] },
         { role: "model", parts: [{ text: "Nice to meet you, Dana." }] },
@@ -726,7 +732,7 @@ describe("Google Gemini (through @google/genai)", () => {
   });
 
   it("streams over server-sent events, and logs when the stream ends", async () => {
-    const stream = await gemini().models.generateContentStream({ model: "gemini-2.5-flash", contents: "hello there from a crew chief" });
+    const stream = await gemini().models.generateContentStream({ model: "gemini-3.8-flash", contents: "hello there from a crew chief" });
     let text = "";
     let last: any;
     for await (const chunk of stream) {
@@ -745,13 +751,18 @@ describe("Google Gemini (through @google/genai)", () => {
   it("one reply rule drives OpenAI, Anthropic and Gemini: a tool call comes back as a functionCall", async () => {
     await setRules([{ id: "find", match: { textContains: "find the client", tool: "find_client", hasToolResult: false }, reply: [{ type: "tool_call", name: "find_client", arguments: { name: "Dana" } }] }]);
     const tools = [{ functionDeclarations: [{ name: "find_client", description: "Look up a client", parameters: { type: Type.OBJECT, properties: { name: { type: Type.STRING } }, required: ["name"] } }] }];
-    const r = await gemini().models.generateContent({ model: "gemini-2.5-flash", contents: "please find the client", config: { tools } });
-    expect(r.functionCalls).toEqual([{ name: "find_client", args: { name: "Dana" } }]);
+    const r = await gemini().models.generateContent({ model: "gemini-3.8-flash", contents: "please find the client", config: { tools } });
+    // Gemini 3 and later give every functionCall an id, and the part a thoughtSignature to send back untouched
+    expect(r.functionCalls).toEqual([{ id: expect.any(String), name: "find_client", args: { name: "Dana" } }]);
+    const callId = r.functionCalls![0]!.id!;
+    expect(callId).not.toBe("");
+    const callPart = r.candidates![0]!.content!.parts![0]!;
+    expect(Buffer.from(callPart.thoughtSignature!, "base64").toString()).toBe(`emulate:${callId}`);
     expect(r.candidates?.[0]?.finishReason).toBe("STOP");
     expect(latest().sentence).toMatch(/^Gemini answered in \d\.\d s and asked to run find_client$/);
     // the answer to the tool goes back as a functionResponse and the model finishes
     const done = await gemini().models.generateContent({
-      model: "gemini-2.5-flash",
+      model: "gemini-3.8-flash",
       contents: [
         { role: "user", parts: [{ text: "please find the client" }] },
         { role: "model", parts: [{ functionCall: { name: "find_client", args: { name: "Dana" } } }] },
@@ -761,11 +772,30 @@ describe("Google Gemini (through @google/genai)", () => {
     });
     expect(done.text).toContain("find_client");
     expect(done.functionCalls).toBeUndefined();
+    // with the id, as Google asks: the model's turn goes back as it came, and the functionResponse names the call
+    const byId = await gemini().models.generateContent({
+      model: "gemini-3.8-flash",
+      contents: [{ role: "user", parts: [{ text: "please find the client" }] }, r.candidates![0]!.content!, { role: "user", parts: [{ functionResponse: { id: callId, name: "find_client", response: { id: 7 } } }] }],
+      config: { tools },
+    });
+    expect(byId.text).toContain("find_client");
+    expect(byId.functionCalls).toBeUndefined();
+  });
+
+  it("streams a function call with its id and thoughtSignature", async () => {
+    await setRules([{ id: "find", match: { textContains: "find the client", tool: "find_client", hasToolResult: false }, reply: [{ type: "tool_call", name: "find_client", arguments: { name: "Dana" } }] }]);
+    const tools = [{ functionDeclarations: [{ name: "find_client", description: "Look up a client", parameters: { type: Type.OBJECT, properties: { name: { type: Type.STRING } }, required: ["name"] } }] }];
+    const stream = await gemini().models.generateContentStream({ model: "gemini-3.8-flash", contents: "please find the client", config: { tools } });
+    const parts: any[] = [];
+    for await (const chunk of stream) parts.push(...(chunk.candidates?.[0]?.content?.parts ?? []));
+    const call = parts.find((p) => p.functionCall);
+    expect(call.functionCall).toEqual({ id: expect.any(String), name: "find_client", args: { name: "Dana" } });
+    expect(Buffer.from(call.thoughtSignature, "base64").toString()).toBe(`emulate:${call.functionCall.id}`);
   });
 
   it("returns JSON that fits a responseSchema", async () => {
     const r = await gemini().models.generateContent({
-      model: "gemini-2.5-flash",
+      model: "gemini-3.8-flash",
       contents: "total the estimate",
       config: { responseMimeType: "application/json", responseSchema: { type: Type.OBJECT, properties: { total: { type: Type.NUMBER }, client: { type: Type.STRING } }, required: ["total", "client"] } },
     });
@@ -776,43 +806,51 @@ describe("Google Gemini (through @google/genai)", () => {
 
   it("counts tokens, makes repeatable embeddings, and lists models", async () => {
     const ai = gemini();
-    const c = await ai.models.countTokens({ model: "gemini-2.5-flash", contents: "How many tokens is this sentence?" });
+    const c = await ai.models.countTokens({ model: "gemini-3.8-flash", contents: "How many tokens is this sentence?" });
     expect(c.totalTokens).toBeGreaterThan(3);
-    expect(latest().sentence).toBe(`Gemini counted ${c.totalTokens} tokens for gemini-2.5-flash`);
-    const e = await ai.models.embedContent({ model: "text-embedding-004", contents: ["roof repair", "gutter install"], config: { outputDimensionality: 16 } });
+    expect(latest().sentence).toBe(`Gemini counted ${c.totalTokens} tokens for gemini-3.8-flash`);
+    const e = await ai.models.embedContent({ model: "gemini-embedding-001", contents: ["roof repair", "gutter install"], config: { outputDimensionality: 16 } });
     expect(e.embeddings).toHaveLength(2);
     expect(e.embeddings![0]!.values).toHaveLength(16);
-    const again = await ai.models.embedContent({ model: "text-embedding-004", contents: "roof repair", config: { outputDimensionality: 16 } });
+    const again = await ai.models.embedContent({ model: "gemini-embedding-001", contents: "roof repair", config: { outputDimensionality: 16 } });
     expect(again.embeddings![0]!.values).toEqual(e.embeddings![0]!.values);
+    // gemini-embedding-2 is multimodal: the SDK sends a list as the parts of one content, so one vector comes back (3072 numbers by default)
+    const multi = await ai.models.embedContent({ model: "gemini-embedding-2", contents: ["roof repair", "gutter install"] });
+    expect(multi.embeddings).toHaveLength(1);
+    expect(multi.embeddings![0]!.values).toHaveLength(3072);
     const norm = Math.sqrt(e.embeddings![0]!.values!.reduce((s, x) => s + x * x, 0));
     expect(norm).toBeCloseTo(1, 5);
     expect(latest().sentence).toMatch(/^Gemini turned 1 text into embeddings/);
     const models = await ai.models.list();
     const names: string[] = [];
     for await (const m of models) names.push(m.name!);
-    expect(names).toContain("models/gemini-2.5-flash");
-    const one = await ai.models.get({ model: "gemini-2.5-flash" });
-    expect(one).toMatchObject({ name: "models/gemini-2.5-flash", inputTokenLimit: 1048576 });
-    expect(latest().sentence).toBe("Read the Gemini model \u201cgemini-2.5-flash\u201d");
+    // what Google serves today, and nothing it has shut down or is about to route elsewhere
+    expect(names).toEqual(["gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-argon", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite", "gemini-embedding-2", "gemini-embedding-001"].map((n) => `models/${n}`));
+    const one = await ai.models.get({ model: "gemini-3.8-flash" });
+    expect(one).toMatchObject({ name: "models/gemini-3.8-flash", displayName: "Gemini 3.8 Flash", inputTokenLimit: 1048576, outputTokenLimit: 65536, thinking: true });
+    // only the methods this fake answers are advertised
+    expect(one.supportedActions).toEqual(["generateContent", "countTokens"]);
+    expect(latest().sentence).toBe("Read the Gemini model \u201cgemini-3.8-flash\u201d");
+    expect((await ai.models.get({ model: "gemini-embedding-2" })).supportedActions).toEqual(["embedContent", "countTokens"]);
   });
 
   it("takes the key as ?key= too, refuses the public key and a wrong key", async () => {
     const body = JSON.stringify({ contents: [{ parts: [{ text: "hi" }] }] });
-    const viaQuery = await fetch(`${base()}/v1beta/models/gemini-2.5-flash:generateContent?key=${key()}`, { method: "POST", headers: { "content-type": "application/json" }, body });
+    const viaQuery = await fetch(`${base()}/v1beta/models/gemini-3.8-flash:generateContent?key=${key()}`, { method: "POST", headers: { "content-type": "application/json" }, body });
     expect(viaQuery.status).toBe(200);
     // the same call under the v1beta version the older SDKs use
-    const beta = await gemini({ apiVersion: "v1beta" }).models.generateContent({ model: "gemini-2.5-flash", contents: "beta path" });
+    const beta = await gemini({ apiVersion: "v1beta" }).models.generateContent({ model: "gemini-3.8-flash", contents: "beta path" });
     expect(beta.text).toContain("beta path");
-    expect(latest().path).toBe("/v1beta/models/gemini-2.5-flash:generateContent");
-    const pub = await fetch(`${base()}/v1beta/models/gemini-2.5-flash:generateContent?key=${srv.sandbox.publicKey}`, { method: "POST", headers: { "content-type": "application/json" }, body });
+    expect(latest().path).toBe("/v1beta/models/gemini-3.8-flash:generateContent");
+    const pub = await fetch(`${base()}/v1beta/models/gemini-3.8-flash:generateContent?key=${srv.sandbox.publicKey}`, { method: "POST", headers: { "content-type": "application/json" }, body });
     expect(pub.status).toBe(403);
     expect((await jsonOf(pub)).error).toMatchObject({ code: 403, status: "PERMISSION_DENIED" });
     const wrong = new GoogleGenAI({ apiKey: "nope", httpOptions: { baseUrl: base(), retryOptions: { attempts: 1 } } as any });
-    await expect(wrong.models.generateContent({ model: "gemini-2.5-flash", contents: "hi" })).rejects.toMatchObject({ status: 400 });
+    await expect(wrong.models.generateContent({ model: "gemini-3.8-flash", contents: "hi" })).rejects.toMatchObject({ status: 400 });
   });
 
   it("answers an unknown field and a malformed body in Google's error shape", async () => {
-    const r = await fetch(`${base()}/v1beta/models/gemini-2.5-flash:generateContent`, { method: "POST", headers: { "x-goog-api-key": key(), "content-type": "application/json" }, body: JSON.stringify({}) });
+    const r = await fetch(`${base()}/v1beta/models/gemini-3.8-flash:generateContent`, { method: "POST", headers: { "x-goog-api-key": key(), "content-type": "application/json" }, body: JSON.stringify({}) });
     expect(r.status).toBe(400);
     expect((await jsonOf(r)).error).toMatchObject({ code: 400, status: "INVALID_ARGUMENT" });
     const nope = await fetch(`${base()}/v1beta/models/not-a-model!:generateContent`, { method: "POST", headers: { "x-goog-api-key": key(), "content-type": "application/json" }, body: JSON.stringify({ contents: [] }) });
@@ -822,7 +860,7 @@ describe("Google Gemini (through @google/genai)", () => {
 
   it("a rule that injects an error comes back as Google's error, and the SDK raises it", async () => {
     await setRules([{ id: "slow-down", match: { textContains: "trigger a rate limit" }, error: { status: 429, message: "Quota exceeded for this model" } }]);
-    await expect(gemini().models.generateContent({ model: "gemini-2.5-flash", contents: "please trigger a rate limit" })).rejects.toMatchObject({ status: 429 });
+    await expect(gemini().models.generateContent({ model: "gemini-3.8-flash", contents: "please trigger a rate limit" })).rejects.toMatchObject({ status: 429 });
     expect(latest().sentence).toMatch(/^Gemini refused the request \(429\)/);
   });
 });

@@ -68,12 +68,15 @@ const BASE = "/books/v3";
 /* Who is calling                                                      */
 /* ------------------------------------------------------------------ */
 
-/** The scope Zoho asks for a call: ZohoBooks.<module>.<ACTION>. Items and organizations are "settings". */
+/**
+ * The scope Zoho asks for a call: ZohoBooks.<module>.<ACTION>. Items and organizations are "settings". The action goes
+ * by the HTTP method alone: Zoho's OpenAPI files ask for CREATE on every POST, the ones that only change a record too
+ * (invoices/<id>/status/sent, status/void, contacts/<id>/active, items/<id>/inactive, ...), and UPDATE only on PUT.
+ */
 function scopeFor(method: string, path: string): { module: string; action: string } {
   const seg = path.replace(/^\/books\/v3\//, "").split("/");
   const module = seg[0] === "contacts" ? "contacts" : seg[0] === "invoices" ? "invoices" : seg[0] === "customerpayments" ? "customerpayments" : "settings";
-  const tail = seg.slice(2).join("/");
-  const action = method === "GET" ? "READ" : method === "DELETE" ? "DELETE" : method === "PUT" || /^(status\/|active$|inactive$)/.test(tail) ? "UPDATE" : "CREATE";
+  const action = method === "GET" ? "READ" : method === "DELETE" ? "DELETE" : method === "PUT" ? "UPDATE" : "CREATE";
   return { module, action };
 }
 
@@ -153,10 +156,11 @@ const appliedFilter = (q: URLSearchParams) => {
   return `Status.${FILTER_NAME[raw] ?? "All"}`;
 };
 
-function list<T extends Record<string, any>>(c: FakeContext, key: string, report: string, rows: T[], defaults: { column: string; order: "A" | "D" }, alias?: string): Response {
+/** `sortable`: columns Zoho's docs name for this list that its rows here do not carry (items: tax_name). They are accepted and change nothing. */
+function list<T extends Record<string, any>>(c: FakeContext, key: string, report: string, rows: T[], defaults: { column: string; order: "A" | "D" }, alias?: string, sortable: string[] = []): Response {
   const q = new URL(c.req.url).searchParams;
   const column = q.get("sort_column") ?? defaults.column;
-  if (rows.length && !(column in rows[0]!)) throw invalidValue("sort_column", `${column} is not a column this list can be sorted by.`);
+  if (rows.length && !(column in rows[0]!) && !sortable.includes(column)) throw invalidValue("sort_column", `${column} is not a column this list can be sorted by.`);
   const order = (q.get("sort_order") ?? defaults.order).toUpperCase() === "A" ? "A" : "D";
   const page = paginate(sortRows(rows, column, order), q);
   return ok("success", {
@@ -278,7 +282,8 @@ export function booksRoutes(app: FakeApp) {
       const q = new URL(c.req.url).searchParams;
       const rows = lk.state.items.filter((x) => itemMatches(x, q));
       lk.note({ sentence: `Listed ${rows.length === 1 ? "1 item" : `${rows.length} items`}`, title: "List items" });
-      return list(c, "items", "Items", rows, { column: "name", order: "A" });
+      // Zoho: "Sort items. Allowed Values: name, rate and tax_name". Items here have no tax, so tax_name leaves the order as it is.
+      return list(c, "items", "Items", rows, { column: "name", order: "A" }, undefined, ["name", "rate", "tax_name"]);
     });
   });
   app.get(`${BASE}/items/:id`, (c) => {

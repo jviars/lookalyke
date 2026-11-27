@@ -20,15 +20,22 @@ const AMEX: CardInfo = { card_brand: "AMERICAN_EXPRESS", last_4: "0009", bin: "3
 export type Outcome = "ok" | "declined" | "cvv" | "postal" | "expiration";
 export const OUTCOMES: Outcome[] = ["ok", "declined", "cvv", "postal", "expiration"];
 
-/** The errors a card can end with, as Square sends them (PAYMENT_METHOD_ERROR). */
+/**
+ * The errors a card can end with, as Square sends them (PAYMENT_METHOD_ERROR). The CreatePayment reference lists
+ * CVV_FAILURE, ADDRESS_VERIFICATION_FAILURE and INVALID_EXPIRATION under "400 Bad request".
+ *
+ * The declined token is the unconfirmed one. Square's sandbox page says only "cnon:card-nonce-declined: Card declined";
+ * the CreatePayment reference has no plain CARD_DECLINED in its error list (its plain decline is GENERIC_DECLINE,
+ * also a 400). What the sandbox really answers for this token needs one call to it, so 402 CARD_DECLINED is left as it was.
+ */
 export function cardError(outcome: Exclude<Outcome, "ok">): SqError {
   switch (outcome) {
     case "declined":
       return sqError(402, "PAYMENT_METHOD_ERROR", "CARD_DECLINED", "Card declined.");
     case "cvv":
-      return sqError(402, "PAYMENT_METHOD_ERROR", "CVV_FAILURE", "Card verification code check failed.");
+      return sqError(400, "PAYMENT_METHOD_ERROR", "CVV_FAILURE", "Card verification code check failed.");
     case "postal":
-      return sqError(402, "PAYMENT_METHOD_ERROR", "ADDRESS_VERIFICATION_FAILURE", "Card postal code check failed.");
+      return sqError(400, "PAYMENT_METHOD_ERROR", "ADDRESS_VERIFICATION_FAILURE", "Card postal code check failed.");
     case "expiration":
       return sqError(400, "PAYMENT_METHOD_ERROR", "INVALID_EXPIRATION", "Invalid card expiration date.");
   }

@@ -88,12 +88,14 @@ export interface IgMediaRec {
   id: string;
   igId: string;
   caption: string | null;
-  mediaType: "IMAGE" | "VIDEO";
-  productType: "FEED" | "REELS";
+  mediaType: "IMAGE" | "VIDEO" | "CAROUSEL_ALBUM";
+  productType: "FEED" | "REELS" | "STORY";
   url: string;
   shortcode: string;
   createdAt: number;
   likes: number;
+  /** A photo or video inside a carousel: the id of the album it belongs to. It is read through the album's `children`, not listed on its own. */
+  albumId?: string;
 }
 
 export interface ContainerRec {
@@ -106,6 +108,12 @@ export interface ContainerRec {
   /** "FINISHED" until it is published, then "PUBLISHED". */
   status: "FINISHED" | "PUBLISHED";
   mediaId: string | null;
+  /** Made with is_carousel_item=true: it is published as part of a carousel, through that container's `children`. */
+  carouselItem?: boolean;
+  /** A CAROUSEL container's items: the ids of the containers it was made from, in order. */
+  children?: string[];
+  /** Made from a video_url (a STORIES container can hold either a photo or a video). */
+  video?: boolean;
 }
 
 export interface TokenRec {
@@ -115,6 +123,8 @@ export interface TokenRec {
   issuedAt: number;
   /** 0 = does not expire (a page token from a long-lived user token). */
   expiresAt: number;
+  /** When the person removed the app (DELETE /{user-id}/permissions). The token is kept a day so it can be told from one that never existed. */
+  revokedAt?: number;
 }
 
 export interface CodeRec {
@@ -131,6 +141,8 @@ export interface SubRec {
   fields: string[];
   /** Whether the handshake with the callback was done and answered, or null when it was not tried. */
   verified: boolean | null;
+  /** The Graph version the subscription was made under: its notifications are in that version's format. */
+  version?: string;
 }
 
 export interface MetaState {
@@ -166,7 +178,14 @@ export const freshState = (): MetaState => ({
   publishes: [],
 });
 
-export const GRAPH_VERSION = "v19.0";
+/**
+ * The Graph API versions that answer today (developers.facebook.com/docs/graph-api/changelog): v21.0, the oldest still
+ * usable, through v27.0 (November 4, 2026). A request with no version, or with one that has expired (v19.0 went in May
+ * 2026, v20.0 in September), is answered as the oldest usable one, which is what graph.facebook.com does.
+ */
+export const GRAPH_VERSIONS = ["v21.0", "v22.0", "v23.0", "v24.0", "v25.0", "v26.0", "v27.0"];
+export const GRAPH_VERSION = GRAPH_VERSIONS[0]!;
+export const LATEST_GRAPH_VERSION = GRAPH_VERSIONS.at(-1)!;
 /** What a fresh long-lived user token can do. The secret key can do all of it. */
 export const DEFAULT_SCOPES = ["pages_show_list", "pages_read_engagement", "pages_manage_posts", "pages_manage_engagement", "pages_manage_metadata", "instagram_basic", "instagram_content_publish", "instagram_manage_comments", "public_profile", "email"];
 export const PAGE_TASKS = ["ANALYZE", "ADVERTISE", "MESSAGING", "MODERATE", "CREATE_CONTENT", "MANAGE"];
@@ -203,7 +222,7 @@ export function mintToken(lk: Lk<MetaState>, kind: TokenRec["kind"], o: { pageId
   const st = lk.state;
   const now = lk.now();
   // old, expired tokens fall away so a loop of sign-ins cannot grow the saved state for ever
-  for (const [k, v] of Object.entries(st.tokens)) if (v.expiresAt && v.expiresAt < now - 24 * 3600_000) delete st.tokens[k];
+  for (const [k, v] of Object.entries(st.tokens)) if ((v.expiresAt && v.expiresAt < now - 24 * 3600_000) || (v.revokedAt && v.revokedAt < now - 24 * 3600_000)) delete st.tokens[k];
   const token = lk.token("EAA");
   st.tokens[token] = { kind, ...(o.pageId ? { pageId: o.pageId } : {}), scopes: o.scopes ?? DEFAULT_SCOPES, issuedAt: now, expiresAt: o.expiresInMs ? now + o.expiresInMs : 0 };
   return token;

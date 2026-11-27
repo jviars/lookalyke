@@ -102,8 +102,8 @@ export function formatMail(lk: Lk<LobState>, m: MailRec): Record<string, unknown
           mail_type: m.mailType,
           ...common,
           merge_variables: m.mergeVariables,
-          template_id: isTemplate(m.file) ? m.file : null,
-          template_version_id: isTemplate(m.file) ? versionOf(lk, m, "file") : null,
+          // Only a letter made from a saved HTML template names one (Lob's own letter example has neither field).
+          ...(isTemplate(m.file) ? { template_id: m.file, template_version_id: versionOf(lk, m, "file") } : {}),
           campaign_id: null,
           carrier: "USPS",
           tracking_number: m.extraService ? `9407${stableId(lk, "x", m.id).replace(/\D/g, "").padEnd(18, "0").slice(0, 18)}` : null,
@@ -240,7 +240,7 @@ async function create(c: FakeContext, kind: Kind): Promise<Response> {
     if (t === null) return refuse(invalid("send_date must be in ISO 8601 date format"), "send_date is a date like 2026-12-06 or a date and time.");
     const dateOnly = !/T/.test(String(body.send_date));
     if (dateOnly ? dayOf(t) < dayOf(now) : t < now - 60_000) return refuse(invalid("send_date cannot be in the past"), "send_date was a time that has already gone by.");
-    if (t > now + 180 * DAY_MS) return refuse(invalid("send_date must not exceed 180 days from now", "invalid_send_date"), "Lob schedules up to 180 days ahead.");
+    if (t > now + 180 * DAY_MS) return refuse(invalid("send_date must not exceed 180 days from now"), "Lob schedules up to 180 days ahead.");
     sendDate = t;
   }
   const description = body.description === undefined || body.description === null || body.description === "" ? null : String(body.description);

@@ -12,8 +12,11 @@
  * http(s) or app-scheme redirect address is accepted. The access token is wrapped so it carries the sandbox; the
  * plugin's copy of it is kept in the saved snapshot, so it survives a restart.
  *
- * Not covered: OIDC discovery (`/.well-known/openid-configuration`) needs no key and no client id, so it cannot be tied
- * to a sandbox; set the authorize, token and userinfo addresses by hand.
+ * OIDC discovery (`/.well-known/openid-configuration`) is the plugin's and is only reached by a request that carries
+ * the sandbox's key: an OIDC client sends neither a key nor a client id there, so its request cannot be tied to a
+ * sandbox and is refused. Set the authorize, token and userinfo addresses by hand. (What the plugin's document says
+ * also differs from Clerk's: it lists `plain` PKCE and `client_secret_post`, where Clerk's lists S256 and
+ * `client_secret_basic` / `none`.)
  */
 import { getClerkStore } from "@emulators/clerk";
 import { consentError, consentPage, currentLk, htmlResponse, lkClientId, oauthOpen, parseBodyText, safeRedirect, same, type EmulatorParts } from "../kit.js";

@@ -18,7 +18,8 @@ export interface PayPalState {
   webhooks: Array<{ id: string; url: string; event_types: string[]; created_at: number }>;
   /** Webhook events sent, newest last (so `GET /v1/notifications/webhooks-events` has something to show). */
   events: J[];
-  idem: Record<string, { status: number; body: unknown }>;
+  /** PayPal-Request-Ids seen: what was answered first, and (`ref`) the id of what the call made. */
+  idem: Record<string, { status: number; body: unknown; ref?: string }>;
 }
 
 export function freshState(): PayPalState {

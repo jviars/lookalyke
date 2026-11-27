@@ -92,10 +92,13 @@ export function registeredFor(lk: Lk<QuoState>, type: string, phoneNumberId: str
 
 /** The webhooks your app made with the current API's POST /webhooks that want this event. */
 export function hooksFor(lk: Lk<QuoState>, type: string, phoneNumberId: string): QHook[] {
-  return lk.state.hooks.filter((w) => w.status === "enabled" && w.events.includes(type) && (w.resourceIds.includes("*") || w.resourceIds.includes(phoneNumberId)));
+  return lk.state.hooks.filter((w) => w.status === "enabled" && w.events.includes(type) && (!w.resourceIds.length || w.resourceIds.includes("*") || w.resourceIds.includes(phoneNumberId)));
 }
 
-/** The current API's event (2026-03-30): { id, apiVersion, createdAt, type, data: { resource, context, links } }. */
+/**
+ * The current API's event (2026-03-30): { id, apiVersion, createdAt, type, data: { resource, context, links } }.
+ * message.undelivered carries the text's media AND an errorCode; only message.failed (never sent here) has no media.
+ */
 export function currentEventBody(lk: Lk<QuoState>, type: string, m: QMsg) {
   const failed = m.status === "undelivered";
   return {
@@ -108,7 +111,7 @@ export function currentEventBody(lk: Lk<QuoState>, type: string, m: QMsg) {
         id: m.id,
         direction: m.direction,
         text: m.text,
-        ...(failed ? {} : { media: m.media.map(media) }),
+        media: m.media.map(media),
         status: m.status,
         ...(failed ? { errorCode: "30003" } : {}),
         createdAt: iso(m.createdAt),
@@ -131,17 +134,24 @@ export function currentEventBody(lk: Lk<QuoState>, type: string, m: QMsg) {
 export const hasListener = (lk: Lk<QuoState>, type: string) => !!lk.webhookTarget() || registeredFor(lk, type, numberId(lk)).length > 0 || hooksFor(lk, type, numberId(lk)).length > 0;
 
 /**
- * Send the event to the sandbox's address and every legacy webhook that asked for it (v1 shape, openphone-signature),
- * and to every current-API webhook that asked for it (2026-03-30 shape, Standard Webhooks signature), each with its own key.
- * The current API names an undelivered text message.undelivered; v1 tells it with message.delivered.
+ * Send the event to every legacy webhook that asked for it (v1 shape, openphone-signature) and to every current-API
+ * webhook that asked for it (2026-03-30 shape, Standard Webhooks signature), each with its own key. The sandbox's own
+ * "Webhooks go to" address gets the legacy one, or the current one when the `currentWebhooks` setting is on (signed with
+ * the sandbox's signing secret either way). The current API names an undelivered text message.undelivered; v1 tells it
+ * with message.delivered. One current event has one id, whoever it goes to.
  */
 function fire(lk: Lk<QuoState>, type: "message.received" | "message.delivered", m: QMsg, sentence: string) {
+  const current = lk.settings.currentWebhooks === true;
   const targets = registeredFor(lk, type, m.phoneNumberId).map((w) => ({ url: w.url, secret: w.key }));
-  const legacy = lk.emit({ type, payload: eventBody(lk, type, m), sentence, targets });
+  const refs = lk.emit({ type, payload: eventBody(lk, type, m), sentence, targets, onlyTargets: current });
   const now = type === "message.delivered" && m.status === "undelivered" ? "message.undelivered" : type;
   const hooks = hooksFor(lk, now, m.phoneNumberId).map((w) => ({ url: w.url, secret: w.key }));
-  if (!hooks.length) return legacy;
-  return [...legacy, ...lk.emit({ type: now, payload: currentEventBody(lk, now, m), sentence, targets: hooks, onlyTargets: true })];
+  if (!hooks.length && !current) return refs;
+  const payload = currentEventBody(lk, now, m);
+  // Apart from the hooks, so a hook at the same address as the sandbox's still gets its own delivery, with its own key.
+  if (current) refs.push(...lk.emit({ type: now, payload, sentence }));
+  if (hooks.length) refs.push(...lk.emit({ type: now, payload, sentence, targets: hooks, onlyTargets: true }));
+  return refs;
 }
 
 /* ---------------------------------------------------------------------------------------------------------------- */
@@ -382,6 +392,7 @@ export function mountMessages(app: FakeApp) {
     participants.forEach((p, i) => {
       if (!E164.test(p)) errors.push(fieldError(`/participants/${i}`, "Expected string to match '^\\+[1-9]\\d{1,14}$'", "string", p));
     });
+    // `since` is deprecated at Quo and "currently behaves as createdBefore" (v1's OpenAPI), so it does here too.
     const dates: Array<[string, number | null]> = ["createdAfter", "createdBefore", "since"].map((k) => [k, q.get(k) ? Date.parse(q.get(k)!) : null]);
     for (const [k, t] of dates) if (t !== null && Number.isNaN(t)) errors.push(fieldError(`/${k}`, "Expected string to be a date-time", "string", q.get(k)));
     if (errors.length) {
@@ -397,7 +408,7 @@ export function mountMessages(app: FakeApp) {
     const rows = lk.state.messages
       .map((m, i) => ({ m, i }))
       .filter(({ m }) => m.phoneNumberId === pn && participants.every((p) => m.from === p || m.to.includes(p)))
-      .filter(({ m }) => (after === null || m.createdAt >= after) && (before === null || m.createdAt <= before) && (since === null || m.createdAt >= since) && (!wantUser || m.userId === wantUser))
+      .filter(({ m }) => (after === null || m.createdAt >= after) && (before === null || m.createdAt <= before) && (since === null || m.createdAt <= since) && (!wantUser || m.userId === wantUser))
       .sort((a, b) => b.m.createdAt - a.m.createdAt || b.i - a.i)
       .map(({ m }) => m);
     const page = pageOf(rows, q, formatMessage);

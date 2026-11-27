@@ -2,7 +2,7 @@
 
 **Develop against third-party APIs you can control.**
 
-Lookalyke runs 21 stateful service emulators on one local server. Create a Stripe customer, reply from a Twilio test phone, or make a Resend email bounce. See the requests and webhooks in one dashboard, then replay the same flows in your tests.
+Lookalyke runs 27 stateful service emulators on one local server. Create a Stripe customer, reply from a Twilio test phone, or make a Resend email bounce. See the requests and webhooks in one dashboard, then replay the same flows in your tests.
 
 [Quickstart](#quickstart) · [Supported services](#supported-services) · [Connect your app](docs/connecting-an-app.md) · [API conformance](docs/conformance.md)
 
@@ -51,11 +51,11 @@ Open **Activity** to inspect the request and response. The customer is also avai
 | Area | Services |
 | --- | --- |
 | Payments | Stripe, Square, PayPal |
-| Messaging and voice | Twilio, Quo |
+| Messaging and voice | Twilio, Quo, Slack |
 | Email | Resend, Mailgun |
 | AI | OpenAI, Anthropic, fal |
-| Identity and Google | Clerk, GitHub, Google Sign-in, Calendar, Drive, Gmail, Gemini, and Maps |
-| Infrastructure and work management | Cloudflare, Vercel, Linear |
+| Identity and Google | Clerk, GitHub, Microsoft (Entra ID), Sign in with Apple, Okta, Google Sign-in, Calendar, Drive, Gmail, Gemini, and Maps |
+| Infrastructure and work management | AWS (S3, SQS, STS, IAM, KMS, Cognito), MongoDB Atlas, Cloudflare, Vercel, Linear |
 | Accounting | QuickBooks, Zoho Books |
 | Social, direct mail, and suppliers | Meta Graph API, Lob, ABC Supply |
 
@@ -85,7 +85,7 @@ The [running guide](docs/running.md) covers the CLI, Docker, and library options
 
 ## v0.1 scope
 
-Each emulator implements a subset of its provider’s API. The service’s **How it behaves** tab describes supported operations and deviations. The [conformance report](docs/conformance.md) tracks coverage for nine providers, including open differences. CI requires published-API checks for Stripe, Square, and Twilio.
+Each emulator implements a subset of its provider’s API. The service’s **How it behaves** tab describes supported operations and deviations. The [conformance report](docs/conformance.md) tracks coverage for eleven providers, all of which pass with no unexplained difference. CI requires the published-API checks for Stripe, Square, Twilio, Cloudflare, Lob, and Resend, and audits the rest.
 
 Community apps can be added in code through [`extraApps`](docs/writing-an-app.md). They run inside the Lookalyke process. Registry installation and the dashboard editor for scripted AI replies are still open.
 

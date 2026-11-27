@@ -66,7 +66,8 @@ const domainRow = (x: Domain) => ({
   capabilities: x.capabilities,
 });
 
-const domainFull = (x: Domain) => ({ object: "domain", ...domainRow(x), tracking_subdomain: x.tracking_subdomain, records: x.records });
+// tracking_subdomain is there only when one is set (the SDK's `tracking_subdomain?: string`), never null.
+const domainFull = (x: Domain) => ({ object: "domain", ...domainRow(x), ...(x.tracking_subdomain ? { tracking_subdomain: x.tracking_subdomain } : {}), records: x.records });
 
 const domainEvent = (x: Domain) => ({ id: x.uuid, name: x.name, status: x.status, created_at: x.created_at, region: x.region, records: x.records });
 

@@ -84,7 +84,7 @@ afterEach(async () => {
   srv.core.setBehavior(sb(), "paypal", { mode: "normal" });
   srv.core.store.setWebhookTarget(sb(), "paypal", null);
   srv.core.clock = () => Date.now();
-  setSetting({ autoApprove: true, nextCapture: "completed" });
+  setSetting({ autoApprove: true, nextCapture: "completed", platformEvents: false });
   const list = (await (await raw("/v1/notifications/webhooks")).json()) as any;
   for (const w of list.webhooks ?? []) await raw(`/v1/notifications/webhooks/${w.id}`, { method: "DELETE" });
 });
@@ -228,10 +228,17 @@ describe("PayPal: creating and showing orders", () => {
   it("the same PayPal-Request-Id answers the same order, without making another", async () => {
     const id = rid("same");
     const a = await orders.createOrder({ ...sale("20.00"), paypalRequestId: id });
+    expect(a.statusCode).toBe(201);
     const b = await orders.createOrder({ ...sale("20.00"), paypalRequestId: id });
     expect(b.result.id).toBe(a.result.id);
+    expect(b.statusCode).toBe(200); // "A successful response to an idempotent request returns the HTTP 200 OK status code"
     const c = await orders.createOrder({ ...sale("20.00"), paypalRequestId: rid() });
     expect(c.result.id).not.toBe(a.result.id);
+    // a repeat shows the order as it is now, not the first answer
+    await orders.captureOrder({ id: a.result.id! });
+    const later = await orders.createOrder({ ...sale("20.00"), paypalRequestId: id });
+    expect(later.statusCode).toBe(200);
+    expect(later.result).toMatchObject({ id: a.result.id, status: "COMPLETED" });
   });
 
   it("changes an order with PATCH (204), and refuses what cannot be changed", async () => {
@@ -346,6 +353,17 @@ describe("PayPal: capturing an order", () => {
     expect(c.links![1]).toMatchObject({ method: "POST", href: `${base()}/v2/payments/captures/${c.id}/refund` });
     expect(c.links![2]).toMatchObject({ method: "GET", href: `${base()}/v2/checkout/orders/${id}` });
     expect(o.links!.map((l) => l.rel)).toEqual(["self"]);
+    // "By default, the response is minimal": PayPal's sample has these keys and no intent, amount or times
+    const wire = (await (await raw(`/v2/checkout/orders/${await make("15.00")}/capture`, { method: "POST", json: {} })).json()) as any;
+    expect(Object.keys(wire).sort()).toEqual(["id", "links", "payer", "payment_source", "purchase_units", "status"]);
+    expect(Object.keys(wire.purchase_units[0]).sort()).toEqual(["payments", "reference_id", "shipping"]);
+    expect(o.intent).toBeUndefined();
+    expect(u.amount).toBeUndefined();
+    // Prefer: return=representation answers the whole order
+    const whole = (await orders.captureOrder({ id: await make("15.00"), prefer: "return=representation" })).result;
+    expect(whole.intent).toBe("CAPTURE");
+    expect(whole.purchaseUnits![0]!.amount!.value).toBe("15.00");
+    expect(whole.createTime).toBeTruthy();
     expect(sentences()).toContain("Took a $100.00 PayPal payment from Dana Whitfield (approved automatically)");
     const row = rows().find((x) => x.path.endsWith("/capture") && x.method === "POST")!;
     expect(row.title).toBe("Capture Dana Whitfield");
@@ -356,12 +374,17 @@ describe("PayPal: capturing an order", () => {
     const id = await make("40.00");
     const key = rid("cap");
     const first = await orders.captureOrder({ id, paypalRequestId: key });
+    expect(first.statusCode).toBe(201);
     const again = await failure(orders.captureOrder({ id }));
     expect(again.status).toBe(422);
     expect(again.body).toMatchObject({ name: "UNPROCESSABLE_ENTITY" });
     expect(again.body.details[0]).toMatchObject({ issue: "ORDER_ALREADY_CAPTURED", description: "Order already captured.If 'intent=CAPTURE' only one capture per order is allowed." });
+    // the repeat is 200, and shows the capture as it is now (refunded since), not the first answer
+    const capId = first.result.purchaseUnits![0]!.payments!.captures![0]!.id!;
+    await payments.refundCapturedPayment({ captureId: capId });
     const replay = await orders.captureOrder({ id, paypalRequestId: key });
-    expect(replay.result.purchaseUnits![0]!.payments!.captures![0]!.id).toBe(first.result.purchaseUnits![0]!.payments!.captures![0]!.id);
+    expect(replay.statusCode).toBe(200);
+    expect(replay.result.purchaseUnits![0]!.payments!.captures![0]).toMatchObject({ id: capId, status: "REFUNDED" });
   });
 
   it("with auto-approve off, an order the buyer has not approved is 422 ORDER_NOT_APPROVED, and says why", async () => {
@@ -541,8 +564,14 @@ describe("PayPal: payments, refunds and authorizations", () => {
     const wrong = await failure(orders.captureOrder({ id }));
     expect(wrong.status).toBe(422);
     expect(wrong.body.details[0].issue).toBe("ACTION_DOES_NOT_MATCH_INTENT");
-    const r = await orders.authorizeOrder({ id, paypalRequestId: rid("au") });
+    expect(wrong.body.details[0].description).toBe("The order was created with an intent of `AUTHORIZE`. To complete authorization, use `/v2/checkout/orders/{order_id}/authorize`. Or, alternately create an order with an intent of `CAPTURE`.");
+    expect((await failure(orders.authorizeOrder({ id: await make("5.00") }))).body.details[0].description).toContain("created with an intent to 'CAPTURE'");
+    const auKey = rid("au");
+    const r = await orders.authorizeOrder({ id, paypalRequestId: auKey });
     expect(r.statusCode).toBe(201);
+    expect(r.result.intent).toBeUndefined(); // minimal by default, like capture
+    expect(r.result.purchaseUnits![0]!.amount).toBeUndefined();
+    expect((await orders.authorizeOrder({ id, paypalRequestId: auKey })).statusCode).toBe(200);
     expect(r.result.status).toBe("COMPLETED");
     const auth = r.result.purchaseUnits![0]!.payments!.authorizations![0]!;
     expect(auth.id).toMatch(ids.order);
@@ -559,12 +588,16 @@ describe("PayPal: payments, refunds and authorizations", () => {
     expect(part.result).toMatchObject({ status: "COMPLETED", finalCapture: false, invoiceId: "INV-PART-1" });
     expect((await payments.getAuthorizedPayment({ authorizationId: auth.id! })).result.status).toBe("PARTIALLY_CAPTURED");
     const tooMuch = await failure(payments.captureAuthorizedPayment({ authorizationId: auth.id!, body: { amount: { currencyCode: "USD", value: "75.00" } } }));
-    expect(tooMuch.body.details[0].issue).toBe("AUTHORIZATION_AMOUNT_EXCEEDED");
+    expect(tooMuch.body.details[0].issue).toBe("MAX_CAPTURE_AMOUNT_EXCEEDED");
     const last = await payments.captureAuthorizedPayment({ authorizationId: auth.id!, body: { finalCapture: true } });
     expect(last.result.id).toBeTruthy();
+    // a capture made from an authorization points `up` at that authorization
+    expect(last.result.links!.find((l) => l.rel === "up")!.href).toBe(`${base()}/v2/payments/authorizations/${auth.id}`);
     expect((await payments.getAuthorizedPayment({ authorizationId: auth.id! })).result.status).toBe("CAPTURED");
     const again = await failure(payments.captureAuthorizedPayment({ authorizationId: auth.id!, body: {} }));
-    expect(again.body.details[0].issue).toBe("PREVIOUSLY_CAPTURED");
+    expect(again.body.details[0]).toMatchObject({ issue: "AUTHORIZATION_ALREADY_CAPTURED", description: "Authorization has already been captured." });
+    // PREVIOUSLY_CAPTURED is the error for voiding it
+    expect((await failure(payments.voidPayment({ authorizationId: auth.id! }))).body.details[0]).toMatchObject({ issue: "PREVIOUSLY_CAPTURED", description: "Authorization has been previously captured and hence cannot be voided." });
     const captured = (await orders.getOrder({ id })).result.purchaseUnits![0]!.payments!.captures!;
     expect(captured.map((c) => c.amount!.value)).toEqual(["150.00", "50.00"]);
   });
@@ -578,6 +611,48 @@ describe("PayPal: payments, refunds and authorizations", () => {
     expect((await failure(payments.captureAuthorizedPayment({ authorizationId: auth.id!, body: {} }))).body.details[0].issue).toBe("AUTHORIZATION_VOIDED");
     expect((await failure(payments.voidPayment({ authorizationId: auth.id! }))).body.details[0].issue).toBe("PREVIOUSLY_VOIDED");
     expect(sentences()).toContain("Voided the $90.00 PayPal authorization from Dana Whitfield");
+  });
+
+  it("reauthorize: refused in the three-day honor period, then a new authorization for the same hold", async () => {
+    const DAY = 86_400_000;
+    const id = await make("100.00", CheckoutPaymentIntent.Authorize);
+    const auth = (await orders.authorizeOrder({ id })).result.purchaseUnits![0]!.payments!.authorizations![0]!;
+    const soon = await failure(payments.reauthorizePayment({ authorizationId: auth.id! }));
+    expect(soon.status).toBe(422);
+    expect(soon.body.details[0]).toMatchObject({ issue: "REAUTHORIZATION_TOO_SOON", description: "Re-authorization is not allowed within the three-day honor period." });
+
+    const t0 = Date.now();
+    srv.core.clock = () => t0 + 4 * DAY;
+    // up to 115% of the original, and no more than $75 over it
+    const over = await failure(payments.reauthorizePayment({ authorizationId: auth.id!, body: { amount: { currencyCode: "USD", value: "115.01" } } }));
+    expect(over.body.details[0].issue).toBe("AUTHORIZATION_AMOUNT_EXCEEDED");
+    const wrongCur = await failure(payments.reauthorizePayment({ authorizationId: auth.id!, body: { amount: { currencyCode: "EUR", value: "100.00" } } }));
+    expect(wrongCur.body.details[0].issue).toBe("AUTH_CURRENCY_MISMATCH");
+    const re = await payments.reauthorizePayment({ authorizationId: auth.id!, body: { amount: { currencyCode: "USD", value: "110.00" } }, prefer: "return=representation" });
+    expect(re.statusCode).toBe(201);
+    expect(re.result.id).toMatch(ids.order);
+    expect(re.result.id).not.toBe(auth.id); // a new authorization, as in PayPal's samples
+    expect(re.result).toMatchObject({ status: "CREATED", amount: { currencyCode: "USD", value: "110.00" } });
+    expect(re.result.expirationTime).toBe(auth.expirationTime); // the original's 29 days are not extended
+    expect(sentences().some((s) => s.startsWith("Reauthorized the PayPal hold on Dana Whitfield's account for $110.00"))).toBe(true);
+
+    // the reauthorization has an honor period of its own, and is not itself reauthorized or voided
+    expect((await failure(payments.reauthorizePayment({ authorizationId: auth.id! }))).body.details[0].issue).toBe("REAUTHORIZATION_TOO_SOON");
+    expect((await failure(payments.reauthorizePayment({ authorizationId: re.result.id! }))).body.details[0].issue).toBe("REAUTHORIZATION_NOT_SUPPORTED");
+    expect((await failure(payments.voidPayment({ authorizationId: re.result.id! }))).body.details[0].issue).toBe("CANNOT_BE_VOIDED");
+
+    // both ids are the same hold: capturing through the new one uses up the original too
+    const cap = await payments.captureAuthorizedPayment({ authorizationId: re.result.id!, body: {}, prefer: "return=representation" });
+    expect(cap.result.amount!.value).toBe("110.00");
+    expect((await payments.getAuthorizedPayment({ authorizationId: auth.id! })).result.status).toBe("CAPTURED");
+    expect((await failure(payments.captureAuthorizedPayment({ authorizationId: auth.id!, body: {} }))).body.details[0].issue).toBe("AUTHORIZATION_ALREADY_CAPTURED");
+
+    // past its 29 days an authorization cannot be captured
+    srv.core.clock = () => Date.now();
+    const old = (await orders.authorizeOrder({ id: await make("10.00", CheckoutPaymentIntent.Authorize) })).result.purchaseUnits![0]!.payments!.authorizations![0]!;
+    const t1 = Date.now();
+    srv.core.clock = () => t1 + 30 * DAY;
+    expect((await failure(payments.captureAuthorizedPayment({ authorizationId: old.id!, body: {} }))).body.details[0]).toMatchObject({ issue: "AUTHORIZATION_EXPIRED", description: "An expired authorization cannot be captured." });
   });
 
   it("what is still held after a partial capture can be voided", async () => {
@@ -697,7 +772,14 @@ describe("PayPal: webhooks, signed and verifiable", () => {
       setSetting({ autoApprove: true });
       const orderId = await make("64.00");
       await captureOf(orderId);
-      await waitFor(() => ["CHECKOUT.ORDER.APPROVED", "PAYMENT.CAPTURE.COMPLETED", "CHECKOUT.ORDER.COMPLETED"].every((t) => rx.hits.some((h) => JSON.parse(h.body).event_type === t)));
+      const types = () => rx.hits.map((h) => JSON.parse(h.body).event_type as string);
+      await waitFor(() => ["CHECKOUT.ORDER.APPROVED", "PAYMENT.CAPTURE.COMPLETED"].every((t) => types().includes(t)));
+      // CHECKOUT.ORDER.COMPLETED is "for use by marketplaces and platforms only": not sent unless the setting says so
+      await new Promise((r) => setTimeout(r, 150));
+      expect(types()).not.toContain("CHECKOUT.ORDER.COMPLETED");
+      setSetting({ platformEvents: true });
+      await captureOf(await make("65.00"));
+      await waitFor(() => types().includes("CHECKOUT.ORDER.COMPLETED"));
       const webhookId = withLk((lk) => sandboxWebhookId(lk));
       expect(webhookId).toMatch(/^0LK[0-9A-F]{14}$/);
       // the id to verify with is on the Saved data tab, first in the list of webhooks
@@ -727,8 +809,10 @@ describe("PayPal: webhooks, signed and verifiable", () => {
       await payments.voidPayment({ authorizationId: auth.id! });
       await trigger("capture.denied", { amount: "9.00" });
       const types = () => rx.hits.map((h) => JSON.parse(h.body).event_type);
-      await waitFor(() => ["PAYMENT.AUTHORIZATION.CREATED", "PAYMENT.AUTHORIZATION.VOIDED", "PAYMENT.CAPTURE.DENIED"].every((t) => types().includes(t)));
-      const denied = JSON.parse(rx.hits.find((h) => JSON.parse(h.body).event_type === "PAYMENT.CAPTURE.DENIED")!.body);
+      // a declined capture is PAYMENT.CAPTURE.DECLINED in Payments v2 (PAYMENT.CAPTURE.DENIED is the v1 name)
+      await waitFor(() => ["PAYMENT.AUTHORIZATION.CREATED", "PAYMENT.AUTHORIZATION.VOIDED", "PAYMENT.CAPTURE.DECLINED"].every((t) => types().includes(t)));
+      expect(types()).not.toContain("PAYMENT.CAPTURE.DENIED");
+      const denied = JSON.parse(rx.hits.find((h) => JSON.parse(h.body).event_type === "PAYMENT.CAPTURE.DECLINED")!.body);
       expect(denied.resource.status).toBe("DECLINED");
       expect(JSON.parse(rx.hits.find((h) => JSON.parse(h.body).event_type === "PAYMENT.AUTHORIZATION.VOIDED")!.body).resource.status).toBe("VOIDED");
     } finally {
@@ -740,12 +824,17 @@ describe("PayPal: webhooks, signed and verifiable", () => {
 
 describe("PayPal: Break things", () => {
   it("Errors answers in PayPal's formats for 401, 429, 500 and 503", async () => {
+    const bearer = await token();
     srv.core.setBehavior(sb(), "paypal", { mode: "errors", errorStatus: 500 });
     const e500 = await failure(orders.getOrder({ id: "ANY" }));
     expect(e500.status).toBe(500);
     expect(e500.body).toMatchObject({ name: "INTERNAL_SERVER_ERROR", message: "An internal server error has occurred." });
     srv.core.setBehavior(sb(), "paypal", { mode: "errors", errorStatus: 429 });
     expect((await failure(orders.getOrder({ id: "ANY" }))).body.name).toBe("RATE_LIMIT_REACHED");
+    // these answers are made before the request reaches the fake's routes; they carry the debug id header too
+    const limited = await raw("/v2/checkout/orders/ANY", { bearer });
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get("paypal-debug-id")).toBe(((await limited.json()) as any).debug_id);
     srv.core.setBehavior(sb(), "paypal", { mode: "errors", errorStatus: 503 });
     expect((await failure(orders.getOrder({ id: "ANY" }))).body.name).toBe("SERVICE_UNAVAILABLE");
     srv.core.setBehavior(sb(), "paypal", { mode: "errors", errorStatus: 401 });
@@ -836,7 +925,7 @@ describe("PayPal: triggers, seeds and Saved data", () => {
       expect(refunded.message).toMatch(/^Refunded \$25\.00 of the \$80\.00 payment from Dana Whitfield \(refund [0-9A-Z]{17}\)\. Sent to 1 address\.$/);
       await waitFor(() => rx.hits.some((h) => JSON.parse(h.body).event_type === "PAYMENT.CAPTURE.REFUNDED"));
       const denied = await trigger("capture.denied", { amount: "12.00" });
-      expect(denied.message).toMatch(/^PayPal denied the \$12\.00 payment from Dana Whitfield \(capture [0-9A-Z]{17}, DECLINED\)/);
+      expect(denied.message).toMatch(/^PayPal declined the \$12\.00 payment from Dana Whitfield \(capture [0-9A-Z]{17}, DECLINED\)/);
       const groups = withLk((lk) => paypalApp.data!.collections(lk));
       expect(groups.find((g) => g.id === "captures")!.records.some((r) => r.tone === "error" && r.primary.startsWith("$12.00"))).toBe(true);
     } finally {
@@ -869,7 +958,7 @@ describe("PayPal: triggers, seeds and Saved data", () => {
   });
 
   it("lists what it can send in the Webhooks filter", () => {
-    expect(paypalApp.events).toEqual(expect.arrayContaining(["CHECKOUT.ORDER.APPROVED", "PAYMENT.CAPTURE.COMPLETED", "PAYMENT.CAPTURE.DENIED", "PAYMENT.CAPTURE.REFUNDED"]));
+    expect(paypalApp.events).toEqual(expect.arrayContaining(["CHECKOUT.ORDER.APPROVED", "PAYMENT.CAPTURE.COMPLETED", "PAYMENT.CAPTURE.DECLINED", "PAYMENT.CAPTURE.DENIED", "PAYMENT.CAPTURE.REFUNDED"]));
     expect(paypalApp.notes!.join(" ")).toContain("autoApprove");
     expect(paypalApp.notes!.join(" ")).toContain("PayPal-Mock-Response");
   });

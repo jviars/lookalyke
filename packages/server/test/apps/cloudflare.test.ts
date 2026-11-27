@@ -216,10 +216,12 @@ describe("Cloudflare: DNS records through the SDK", () => {
   it("adds an A record; the name gets the zone's name, ttl 1 means automatic", async () => {
     const r = await add({ zone_id: zoneId, type: "A", name: "crew", content: "203.0.113.24" });
     aId = r.id;
-    expect(r).toMatchObject({ zone_id: zoneId, zone_name: "maplecrew.example", name: "crew.maplecrew.example", type: "A", content: "203.0.113.24", proxiable: true, proxied: false, ttl: 1, comment: "", settings: {}, tags: [] });
+    expect(r).toMatchObject({ name: "crew.maplecrew.example", type: "A", content: "203.0.113.24", proxiable: true, proxied: false, ttl: 1, comment: "", settings: {}, tags: [] });
     expect(r.id).toMatch(/^[0-9a-f]{32}$/);
     expect(r.created_on).toMatch(/^\d{4}-\d\d-\d\dT[\d:]+\.\d{6}Z$/);
-    expect(r.meta).toMatchObject({ source: "primary" });
+    // Fields Cloudflare no longer sends on a DNS record (deprecations of 2024-07-14 and 2024-11-30).
+    expect(r.meta).toEqual({});
+    for (const gone of ["zone_id", "zone_name", "locked"]) expect(r).not.toHaveProperty(gone);
     const apex = await add({ zone_id: zoneId, type: "A", name: "@", content: "203.0.113.10", proxied: true, comment: "Marketing site", tags: ["team:web"] });
     expect(apex.name).toBe("maplecrew.example");
     expect(apex.proxied).toBe(true);
@@ -324,6 +326,18 @@ describe("Cloudflare: DNS records through the SDK", () => {
     expect(sentences()).toContain("Changed the A record for crew.maplecrew.example (now 203.0.113.31)");
     const e = await failure(cf.dns.records.edit(aId, { zone_id: zoneId, content: "oops" } as any));
     expect(e.errors[0]!.error_chain?.[0]?.code).toBe(9005);
+    // A record's type can't be changed in place any more (ended June 30, 2026): PATCH and PUT both refuse it ...
+    const retype = await failure(cf.dns.records.edit(aId, { zone_id: zoneId, type: "TXT", content: "hello" } as any));
+    expect(retype.status).toBe(400);
+    expect(retype.errors[0]!.error_chain?.[0]?.message).toContain("type cannot be changed (A to TXT)");
+    const reput = await failure(cf.dns.records.update(aId, { zone_id: zoneId, type: "AAAA", name: "crew", content: "2001:db8::1", ttl: 1 } as any));
+    expect(reput.status).toBe(400);
+    expect((await cf.dns.records.get(aId, { zone_id: zoneId })).type).toBe("A");
+    // ... and a rename alone is still an ordinary change.
+    const renamed = await cf.dns.records.edit(aId, { zone_id: zoneId, name: "crew2" } as any);
+    expect(renamed.name).toBe("crew2.maplecrew.example");
+    expect(sentences()).toContain("Renamed the A record for crew.maplecrew.example to crew2.maplecrew.example");
+    await cf.dns.records.edit(aId, { zone_id: zoneId, name: "crew" } as any);
     expect(rows().some((r) => r.sentence === "Cloudflare turned down a request to change a record in maplecrew.example")).toBe(true);
   });
 

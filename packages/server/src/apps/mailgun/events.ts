@@ -1,13 +1,16 @@
 /**
  * The events log (`GET /v3/:domain/events`), the webhooks Mailgun sends for each event, and delivery statistics.
  *
+ * Mailgun has deprecated both reading APIs here: Events "in favor of our Logs API" (`POST /v1/analytics/logs`, in
+ * logs.ts) and Stats "in favor of our Metrics API". They still answer at Mailgun, so they still answer here.
+ *
  * Mailgun signs a webhook by putting a `signature` block INSIDE the JSON body: `{ timestamp, token, signature }`, where
  * `signature` is the hex HMAC-SHA256 of `timestamp + token`, keyed with the account's webhook signing key (here, the
  * sandbox's signing secret). The block is made when the event is queued, so a retry sends the same body.
  */
 import type { Lk } from "../../define-app.js";
 import { randomHex } from "../../ids.js";
-import { MAX_EVENTS, bareEmail, eventId, hmacHex, people, rfc, secs, shortSubject, type MailgunState, type MgEvent, type MgMessage } from "./state.js";
+import { MAX_EVENTS, accountId, bareEmail, eventId, hmacHex, people, rfc, secs, shortSubject, type MailgunState, type MgEvent, type MgMessage } from "./state.js";
 
 export const MG_EVENTS = ["accepted", "delivered", "failed", "opened", "clicked", "unsubscribed", "complained"];
 
@@ -91,11 +94,14 @@ export function signature(secret: string, at: number) {
 /** Which of Mailgun's webhook ids an event goes to. */
 export const hookIdOf = (ev: MgEvent) => (ev.event === "failed" ? (ev.severity === "temporary" ? "temporary_fail" : "permanent_fail") : String(ev.event));
 
-/** Send one event as a webhook: to the URLs set up for it on its domain, and to the sandbox's own address. */
+/**
+ * Send one event as a webhook: to the URLs set up for it on its domain, and to the sandbox's own address. A webhook's
+ * `event-data` is the event plus `account.id` and `domain.name`, which Mailgun adds so one address can tell whose it is.
+ */
 export function emitEvent(lk: Lk<any>, st: MailgunState, ev: MgEvent, msg: MgMessage): number {
   const id = hookIdOf(ev);
   const urls = st.hooks.filter((h) => h.domain === ev._d && h.id === id).flatMap((h) => h.urls);
-  const payload = { signature: signature(lk.webhookSecret(), lk.now()), "event-data": clean(ev) };
+  const payload = { signature: signature(lk.webhookSecret(), lk.now()), "event-data": { ...clean(ev), account: { id: accountId(lk) }, domain: { name: ev._d } } };
   const what = ev.event === "failed" ? `${ev.severity} failure` : String(ev.event);
   return lk.emit({ type: String(ev.event), payload, targets: urls.map((url) => ({ url })), sentence: `Sent the ${what} event to your app for "${shortSubject(msg.subject)}" to ${people(msg.to)}` }).length;
 }
@@ -224,15 +230,17 @@ export function totals(lk: Lk<any>, st: MailgunState, domain: string | null, par
     const row: Record<string, unknown> = { time: utc(b) };
     for (const kind of wanted) {
       if (kind === "accepted") row.accepted = { incoming: 0, outgoing: count("accepted"), total: count("accepted") };
-      else if (kind === "delivered") row.delivered = { smtp: 0, http: count("delivered"), total: count("delivered") };
+      // Mail to a recipient's server goes out over SMTP; `http` counts deliveries to a route's URL and `optimized` ones
+      // held for send-time optimization, neither of which this fake does.
+      else if (kind === "delivered") row.delivered = { smtp: count("delivered"), http: 0, optimized: 0, total: count("delivered") };
       else if (kind === "failed") {
         const perm = (reason: string) => count("failed", (e) => e.severity === "permanent" && e.reason === reason);
-        const permanent = { "suppress-bounce": perm("suppress-bounce"), "suppress-unsubscribe": perm("suppress-unsubscribe"), "suppress-complaint": perm("suppress-complaint"), bounce: perm("bounce"), "delayed-bounce": 0, total: count("failed", (e) => e.severity === "permanent") };
+        const permanent = { "suppress-bounce": perm("suppress-bounce"), "suppress-unsubscribe": perm("suppress-unsubscribe"), "suppress-complaint": perm("suppress-complaint"), bounce: perm("bounce"), "delayed-bounce": 0, webhook: 0, optimized: 0, total: count("failed", (e) => e.severity === "permanent") };
         row.failed = { temporary: { espblock: 0, total: count("failed", (e) => e.severity === "temporary") }, permanent };
       } else if (kind === "stored") row.stored = { total: count("accepted") };
       else row[kind] = { total: count(kind) };
     }
     return row;
   });
-  return { body: { end: utc(end), resolution, start: utc(start), stats } };
+  return { body: { description: "", end: utc(end), resolution, start: utc(start), stats } };
 }

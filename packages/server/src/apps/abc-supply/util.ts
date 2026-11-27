@@ -25,7 +25,10 @@ const CODES: Record<number, string> = {
   503: "SERVICE_UNAVAILABLE",
 };
 
-/** `{ code, message, errors: [{ field, message }] }`, the error body ABC Supply's API answers with. */
+/**
+ * `{ code, message, errors: [{ field, message }] }`: this fake's error body. ABC's public docs list the HTTP statuses
+ * each endpoint answers with but print no error body, so the shape is not checked against ABC; the statuses are.
+ */
 export function abcError(status: number, message: string, errors: FieldError[] = [], headers: Record<string, string> = {}): Response {
   return json({ code: CODES[status] ?? `ERROR_${status}`, message, errors }, status, headers);
 }
@@ -69,32 +72,50 @@ export const iso = (ms: number) => new Date(ms).toISOString();
 export const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-/** A page of a list: `pageNumber` (from 1) and `pageSize` (1 to 100, default 25); `page` and `limit` are taken too. */
-export function paged<T>(c: FakeContext, items: T[], key: string): { body: Record<string, unknown> } | { error: Response } {
-  const q = new URL(c.req.url).searchParams;
-  const pn = q.get("pageNumber") ?? q.get("page");
-  const ps = q.get("pageSize") ?? q.get("limit");
+/**
+ * A page of a list, the way ABC pages: `itemsPerPage` and `pageNumber` (from 1) in, and out a
+ * `pagination: { itemsPerPage, pageNumber, totalPages, totalItems }` object beside the list. The same numbers come
+ * from the query string (Get All Items, Order History) or from a `pagination` object in the body (the searches).
+ * ABC's docs give the most a page may hold (1000 for the catalogue) but no default; the fake's is `dflt`.
+ */
+export function pageOf<T>(items: T[], asked: { itemsPerPage?: unknown; pageNumber?: unknown }, o: { dflt?: number; max?: number } = {}): { items: T[]; pagination: { itemsPerPage: number; pageNumber: number; totalPages: number; totalItems: number } } | { error: Response } {
+  const max = o.max ?? 1000;
+  const given = (v: unknown) => v !== undefined && v !== null && v !== "";
+  const itemsPerPage = given(asked.itemsPerPage) ? Number(asked.itemsPerPage) : (o.dflt ?? 20);
+  const pageNumber = given(asked.pageNumber) ? Number(asked.pageNumber) : 1;
   const problems = new Problems();
-  const pageNumber = pn === null ? 1 : Number(pn);
-  const pageSize = ps === null ? 25 : Number(ps);
+  if (!Number.isInteger(itemsPerPage) || itemsPerPage < 1 || itemsPerPage > max) problems.add("itemsPerPage", `must be a whole number from 1 to ${max}`);
   if (!Number.isInteger(pageNumber) || pageNumber < 1) problems.add("pageNumber", "must be a whole number of 1 or more");
-  if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100) problems.add("pageSize", "must be a whole number from 1 to 100");
   if (problems.any) return { error: problems.response() };
-  const start = (pageNumber - 1) * pageSize;
-  return { body: { [key]: items.slice(start, start + pageSize), pageNumber, pageSize, totalItems: items.length, totalPages: Math.max(1, Math.ceil(items.length / pageSize)) } };
+  const start = (pageNumber - 1) * itemsPerPage;
+  return { items: items.slice(start, start + itemsPerPage), pagination: { itemsPerPage, pageNumber, totalPages: Math.max(1, Math.ceil(items.length / itemsPerPage)), totalItems: items.length } };
 }
 
-/** Reads a JSON body. A body that isn't JSON is answered as ABC Supply would: 400, with the field named "body". */
-export async function jsonBody(c: FakeContext): Promise<{ body: Record<string, any> } | { error: Response }> {
+/** Reads a JSON body: an object, or (for Place Orders) an array. A body that isn't JSON is a 400 with the field named "body". */
+async function jsonOf(c: FakeContext): Promise<{ value: unknown } | { error: Response }> {
   const raw = await c.req.text();
-  if (!raw.trim()) return { body: {} };
+  if (!raw.trim()) return { value: undefined };
   try {
-    const v = JSON.parse(raw);
-    if (!isObj(v)) return { error: abcError(400, "Request validation failed", [{ field: "body", message: "must be a JSON object" }]) };
-    return { body: v };
+    return { value: JSON.parse(raw) };
   } catch {
     return { error: abcError(400, "Request validation failed", [{ field: "body", message: "is not valid JSON" }]) };
   }
+}
+
+export async function jsonBody(c: FakeContext): Promise<{ body: Record<string, any> } | { error: Response }> {
+  const got = await jsonOf(c);
+  if ("error" in got) return got;
+  if (got.value === undefined) return { body: {} };
+  if (!isObj(got.value)) return { error: abcError(400, "Request validation failed", [{ field: "body", message: "must be a JSON object" }]) };
+  return { body: got.value };
+}
+
+/** Place Orders takes a list of orders ("[ { ... } ]"), even for one. */
+export async function jsonList(c: FakeContext): Promise<{ list: unknown[] } | { error: Response }> {
+  const got = await jsonOf(c);
+  if ("error" in got) return got;
+  if (!Array.isArray(got.value)) return { error: abcError(400, "Request validation failed", [{ field: "body", message: "must be a JSON array of orders, like [ { ... } ], even for a single order" }]) };
+  return { list: got.value };
 }
 
 /** Milliseconds, scaled. LOOKALYKE_ORDER_DELAY_SCALE=0 makes an order move along at once; the default is a believable beat. */

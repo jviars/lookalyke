@@ -305,7 +305,7 @@ describe("postcards", () => {
     expect((await make({ ...ok, metadata: { a: 5 } })).body.error.message).toBe("!!metadata must contain string values");
     expect((await make({ ...ok, description: "x".repeat(256) })).body.error.message).toBe("description length must be less than or equal to 255 characters long");
     const far = new Date(Date.now() + 200 * 86400_000).toISOString().slice(0, 10);
-    expect((await make({ ...ok, send_date: far })).body.error).toEqual({ message: "send_date must not exceed 180 days from now", status_code: 422, code: "invalid_send_date" });
+    expect((await make({ ...ok, send_date: far })).body.error).toEqual({ message: "send_date must not exceed 180 days from now", status_code: 422, code: "invalid" });
     const gone = await make({ ...ok, to: "adr_0000000000000000" });
     expect(gone).toMatchObject({ status: 404, body: { error: { message: "to address not found", code: "not_found" } } });
     const noUse = await make({ to: HOA, front: HTML_FRONT, back: HTML_BACK });

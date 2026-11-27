@@ -1,6 +1,6 @@
 /**
  * The dashboard and the server must never disagree about what Connect says. This runs the dashboard's own Connect code
- * (packages/dashboard/src/data/catalog.ts + connect.ts, plain TypeScript) next to src/connect.ts for all 21 apps and
+ * (packages/dashboard/src/data/catalog.ts + connect.ts, plain TypeScript) next to src/connect.ts for all 27 apps and
  * checks that the .env text, the field labels, hints, order and values, and the try-it command come out the same.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -13,6 +13,7 @@ import { PARTS } from "../src/core";
 import { deriveHex } from "../src/ids";
 import type { RunningServer } from "../src/index";
 import { BUILTIN_APPS } from "../src/registry";
+import { signRequest } from "../src/apps/aws/sigv4";
 import { startTestServer } from "./helpers";
 
 const BASE = "http://127.0.0.1:4100";
@@ -48,9 +49,9 @@ const connectApp = (id: string): ConnectApp => {
 const info = (sb: Sandbox, partsOff: string[] = []) => ({ webhookSecrets: sb.webhookSecrets, webhookTargets: sb.webhookTargets, partsOff });
 
 describe("the dashboard's Connect and the server's agree", () => {
-  it("both know the same 21 apps, in the same order, with the same names", () => {
-    expect(CATALOG).toHaveLength(21);
-    expect(BUILTIN_APPS).toHaveLength(21);
+  it("both know the same 27 apps, in the same order, with the same names", () => {
+    expect(CATALOG).toHaveLength(27);
+    expect(BUILTIN_APPS).toHaveLength(27);
     expect(CATALOG.map((a) => a.id)).toEqual(BUILTIN_APPS.map((a) => a.id));
     expect(CATALOG.map((a) => a.name)).toEqual(BUILTIN_APPS.map((a) => a.name));
   });
@@ -159,8 +160,11 @@ async function runCurl(cmd: string): Promise<Response> {
   const headers: Record<string, string> = {};
   let url = "";
   let body: string | undefined;
+  let user: string | undefined;
+  let sigv4: string | undefined;
   for (let i = 1; i < w.length; i++) {
-    if (w[i] === "-u") headers.authorization = `Basic ${Buffer.from(w[++i]!).toString("base64")}`;
+    if (w[i] === "-u" || w[i] === "--user") user = w[++i]!;
+    else if (w[i] === "--aws-sigv4") sigv4 = w[++i]!;
     else if (w[i] === "-H") {
       const [k, ...v] = w[++i]!.split(":");
       headers[k!.trim().toLowerCase()] = v.join(":").trim();
@@ -169,7 +173,14 @@ async function runCurl(cmd: string): Promise<Response> {
       headers["content-type"] ??= "application/x-www-form-urlencoded";
     } else url = w[i]!;
   }
-  return fetch(url, { method: body === undefined ? "GET" : "POST", headers, body });
+  const method = body === undefined ? "GET" : "POST";
+  if (user !== undefined && sigv4) {
+    // curl --aws-sigv4 "aws:amz:<region>:<service>" --user "<access key id>:<secret>": sign it as curl would.
+    const [, , region, service] = sigv4.split(":");
+    const i = user.indexOf(":");
+    Object.assign(headers, signRequest({ method, url, headers, body, accessKeyId: user.slice(0, i), secret: user.slice(i + 1), region: region!, service: service! }));
+  } else if (user !== undefined) headers.authorization = `Basic ${Buffer.from(user).toString("base64")}`;
+  return fetch(url, { method, headers, body });
 }
 
 describe("the try-it command on every Connect panel works against the real fake", () => {

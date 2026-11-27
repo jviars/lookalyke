@@ -10,16 +10,23 @@ import { makeId } from "./ids.js";
 import type { Relay, RelayOutcome } from "./relay.js";
 import type { DeliveryRow, Store } from "./store.js";
 
-/** Seconds until each retry, as the real services do it (the first one is "tries again in 1 min"). */
+/**
+ * Seconds until each retry (the first one is "tries again in 1 min"): one schedule for every app. The real services
+ * each keep their own (Quo tries 8 times, the first 5 s later; Mailgun waits 5 min and stops on a 406; Intuit wants an
+ * answer inside 3 s), so this exercises an app's handling of a retried delivery, not a vendor's exact timing.
+ */
 export const RETRY_SECONDS = [60, 300, 1800, 7200];
 export const MAX_ATTEMPTS = RETRY_SECONDS.length + 1;
 
 export type Signer = (appId: string) => ((args: SignArgs) => Record<string, string>) | undefined;
+export type Restamper = (appId: string) => ((args: { body: string; payload: unknown; contentType: string; event: string; attempt: number; nowMs: number }) => string) | undefined;
 
 export interface EngineDeps {
   store: Store;
   config: ServerConfig;
   signerFor: Signer;
+  /** An app's `restamp`, for services whose body carries the time of each try (see AppDefinition.restamp). */
+  restampFor?: Restamper;
   /** Called whenever a delivery's state changes, so Activity can update. */
   onChange: (d: DeliveryRow) => void;
   /** `lookalyke listen` connections: how a hosted copy reaches an app on someone's own machine. */
@@ -129,17 +136,20 @@ export class WebhookEngine {
       }
       const sign = this.deps.signerFor(d.appId);
       const timestamp = Math.floor(Date.now() / 1000);
+      // What goes on the wire this time: the stored body, unless the app stamps each try (Linear's webhookTimestamp).
+      const restamp = this.deps.restampFor?.(d.appId);
+      const body = restamp ? restamp({ body: d.payload, payload: safeParse(d.payload, d.contentType), contentType: d.contentType, event: d.event, attempt: d.attempts + 1, nowMs: Date.now() }) : d.payload;
       const headers: Record<string, string> = {
         "content-type": d.contentType,
         "user-agent": "Lookalyke/0.1 (+webhooks)",
         "x-lookalyke-delivery": d.id,
-        ...(sign && d.secret ? sign({ secret: d.secret, url: d.url, body: d.payload, payload: safeParse(d.payload, d.contentType), contentType: d.contentType, event: d.event, deliveryId: d.id, timestamp }) : {}),
+        ...(sign && d.secret ? sign({ secret: d.secret, url: d.url, body, payload: safeParse(body, d.contentType), contentType: d.contentType, event: d.event, deliveryId: d.id, timestamp, attempt: d.attempts + 1, firstSentAt: d.createdAt, lastStatus: d.attempts > 0 ? d.statusCode : null, lastError: d.attempts > 0 ? d.error : null }) : {}),
         ...d.headers,
       };
       let out: RelayOutcome;
       let via: string | null = null;
       if (verdict.relay) {
-        const sent = this.deps.relay.send(d.sandboxId, { id: d.id, app: d.appId, event: d.event, url: d.url, method: "POST", headers, body: d.payload });
+        const sent = this.deps.relay.send(d.sandboxId, { id: d.id, app: d.appId, event: d.event, url: d.url, method: "POST", headers, body });
         const r = sent && (await sent);
         // No listener, or it went away mid-way: wait for one, without using a try.
         if (!r || "dropped" in r) {
@@ -152,7 +162,7 @@ export class WebhookEngine {
       } else {
         out = { status: null, body: "", tookMs: 0, error: null };
         try {
-          const res = await (this.deps.fetchImpl ?? fetch)(d.url, { method: "POST", headers, body: d.payload, redirect: "manual", signal: AbortSignal.timeout(10_000) });
+          const res = await (this.deps.fetchImpl ?? fetch)(d.url, { method: "POST", headers, body, redirect: "manual", signal: AbortSignal.timeout(10_000) });
           out.tookMs = Date.now() - started;
           out.status = res.status;
           out.body = await res.text().catch(() => "");

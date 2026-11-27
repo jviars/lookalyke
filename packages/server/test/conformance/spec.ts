@@ -3,7 +3,9 @@
  * went to, and validates an answer against the response schema the vendor documents.
  *
  * OpenAPI 3.0 schemas are not quite JSON Schema, so they are converted on load: `nullable: true` becomes a type that
- * also allows null, and the boolean `exclusiveMinimum`/`exclusiveMaximum` become numbers. 3.1 documents are JSON
+ * also allows null (where it sits beside an allOf/anyOf/oneOf, as in Lob's `failure_reason`, the whole schema is
+ * wrapped, since the vendor plainly means "this object, or null"), and the boolean
+ * `exclusiveMinimum`/`exclusiveMaximum` become numbers. 3.1 documents are JSON
  * Schema 2020-12 already. Ajv validates with strict mode off, so vendor extensions (`x-...`) are ignored.
  */
 import Ajv2020, { type ErrorObject, type ValidateFunction } from "ajv/dist/2020.js";
@@ -47,10 +49,11 @@ function convert(node: any, is30: boolean): any {
   if (is30) {
     if (out.nullable === true) {
       delete out.nullable;
-      if (typeof out.type === "string") {
+      const composed = out.allOf || out.anyOf || out.oneOf;
+      if (typeof out.type === "string" && !composed) {
         out.type = [out.type, "null"];
         if (Array.isArray(out.enum) && !out.enum.includes(null)) out.enum = [...out.enum, null];
-      } else if (!out.type) {
+      } else if (!out.type || composed) {
         const inner = { ...out };
         for (const k of Object.keys(out)) delete out[k];
         out.anyOf = [inner, { type: "null" }];

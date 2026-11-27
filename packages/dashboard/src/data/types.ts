@@ -16,6 +16,7 @@ export type Category =
   | "AI"
   | "Sign-in"
   | "Domains and hosting"
+  | "Storage and data"
   | "Accounting"
   | "Social"
   | "Print and mail"

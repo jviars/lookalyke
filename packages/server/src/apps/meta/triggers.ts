@@ -41,19 +41,22 @@ const commentOnPost: Trigger<MetaState> = {
   },
 };
 
+/** What a passer-by comments on: a post or reel on the profile, not a story or one photo inside a carousel. */
+const commentable = (st: MetaState) => st.media.filter((m) => !m.albumId && m.productType !== "STORY");
+
 const commentOnInstagram: Trigger<MetaState> = {
   id: "ig.comment.new",
   label: "Someone comments on an Instagram photo",
   hint: (lk) => {
     boot(lk);
-    const media = [...lk.state.media].sort((a, b) => b.createdAt - a.createdAt)[0];
+    const media = commentable(lk.state).sort((a, b) => b.createdAt - a.createdAt)[0];
     const ig = media ? lk.state.ig.find((g) => g.id === media.igId) : undefined;
     return media && ig ? `Meta${DOT}@${ig.username}, \u201c${clip(media.caption ?? "a photo", 36)}\u201d` : `Meta${DOT}no Instagram photo to comment on yet`;
   },
   run: (lk, params) => {
     boot(lk);
     const st = lk.state;
-    const media = [...st.media].filter((m) => !params.media || m.id === params.media).sort((a, b) => b.createdAt - a.createdAt)[0];
+    const media = (params.media ? st.media.filter((m) => m.id === params.media) : commentable(st)).sort((a, b) => b.createdAt - a.createdAt)[0];
     if (!media) return { message: "There are no Instagram photos yet, so there is nothing to comment on. Publish one with media_publish first." };
     const ig = st.ig.find((g) => g.id === media.igId)!;
     const { who, line } = nextVoice(st, "ig");

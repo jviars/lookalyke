@@ -259,7 +259,9 @@ export function receiveReply(lk: Lk<TwilioState>, phone: PhoneRec, reply: ConvMe
     ApiVersion: API_VERSION,
   };
   if (serviceSid) payload.MessagingServiceSid = serviceSid;
-  if (info.optOutType) payload.OptOutType = info.optOutType;
+  // OptOutType comes with Advanced Opt-Out, which is a Messaging Service feature (off by default on Twilio:
+  // twilio.com/docs/messaging/tutorials/advanced-opt-out). A reply to a plain number does not carry it.
+  if (serviceSid && info.optOutType) payload.OptOutType = info.optOutType;
   media.forEach((md, i) => {
     payload[`MediaContentType${i}`] = md.contentType;
     payload[`MediaUrl${i}`] = md.url;
@@ -332,7 +334,8 @@ export function mountMessages(app: FakeApp) {
     const b = await readBody(c);
 
     const toRaw = param(b, "To")?.trim();
-    if (!toRaw) return refuse(lk, 400, 21201, "No 'To' number is specified", "Twilio refused a text because no 'To' number was given");
+    // 21604 is the texting error; 21201 ("No 'To' number is specified") is the one for a call without a To.
+    if (!toRaw) return refuse(lk, 400, 21604, "A 'To' phone number is required.", "Twilio refused a text because no 'To' number was given");
     const to = toE164(toRaw);
     if (!to) return refuse(lk, 400, 21211, `The 'To' number ${toRaw} is not a valid phone number.`, `Twilio refused a text to ${toRaw}: that is not a valid phone number`);
 

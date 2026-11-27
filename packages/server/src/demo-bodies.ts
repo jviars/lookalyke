@@ -83,12 +83,12 @@ function bodies(e: BodySource): { sent: string; answered: string } {
     case "anthropic": {
       const tool = /find_client/.test(e.sentence);
       return {
-        sent: j({ model: "claude-sonnet-4-5", max_tokens: 1024, messages: [{ role: "user", content: "Is Dana Whitfield one of our clients, and what does she owe?" }], ...(tool ? { tools: [{ name: "find_client", description: "Look up a client by name" }] } : {}) }),
+        sent: j({ model: "claude-sonnet-5-5", max_tokens: 1024, messages: [{ role: "user", content: "Is Dana Whitfield one of our clients, and what does she owe?" }], ...(tool ? { tools: [{ name: "find_client", description: "Look up a client by name" }] } : {}) }),
         answered: j({
           id: `msg_${deriveHex(e.id, 20)}`,
           type: "message",
           role: "assistant",
-          model: "claude-sonnet-4-5",
+          model: "claude-sonnet-5-5",
           content: tool ? [{ type: "tool_use", id: `toolu_${deriveHex(e.id, 12)}`, name: "find_client", input: { name: "Dana Whitfield" } }] : [{ type: "text", text: "Dana Whitfield has one open invoice, #1043, for $1,240.00." }],
           stop_reason: tool ? "tool_use" : "end_turn",
           usage: { input_tokens: 412, output_tokens: tool ? 58 : 36 },
@@ -97,8 +97,8 @@ function bodies(e: BodySource): { sent: string; answered: string } {
     }
     case "openai":
       return {
-        sent: j({ model: "gpt-5-mini", messages: [{ role: "system", content: "You help a small service business." }, { role: "user", content: "Summarize this week's open invoices." }] }),
-        answered: j({ id: `chatcmpl-${deriveHex(e.id, 16)}`, object: "chat.completion", model: "gpt-5-mini", choices: [{ index: 0, message: { role: "assistant", content: "Twelve invoices are open, $9,420.00 in total." }, finish_reason: "stop" }], usage: { prompt_tokens: 61, completion_tokens: 14, total_tokens: 75 } }),
+        sent: j({ model: "gpt-6.1-terra", messages: [{ role: "system", content: "You help a small service business." }, { role: "user", content: "Summarize this week's open invoices." }] }),
+        answered: j({ id: `chatcmpl-${deriveHex(e.id, 16)}`, object: "chat.completion", model: "gpt-6.1-terra", choices: [{ index: 0, message: { role: "assistant", content: "Twelve invoices are open, $9,420.00 in total." }, finish_reason: "stop" }], usage: { prompt_tokens: 61, completion_tokens: 14, total_tokens: 75 } }),
       };
     case "google":
       if (/token/.test(e.path)) return { sent: "grant_type=authorization_code\ncode=4/0AX4XfWh\nredirect_uri=http://127.0.0.1:8787/api/auth/google/callback", answered: j({ access_token: `ya29.${deriveHex(e.id, 24)}`, expires_in: 3599, token_type: "Bearer", scope: "openid email calendar.readonly" }) };
@@ -109,7 +109,10 @@ function bodies(e: BodySource): { sent: string; answered: string } {
       if (e.method === "POST") return { sent: j({ type: "CNAME", name: "app", content: "maplecrew.example", ttl: 1, proxied: true }), answered: failed ? j({ success: false, errors: [{ code: e.status ?? 500, message: "Unavailable" }], result: null }) : j({ success: true, result: { id: "r_88c", type: "CNAME", name: "app.example.com" } }) };
       return { sent: NONE, answered: j({ success: true, result: [{ id: "z_51a", name: "example.com", status: "active" }], result_info: { page: 1, count: 1 } }) };
     case "abc-supply":
-      return { sent: NONE, answered: j({ itemNumber: "RF-30-CHAR", description: "Architectural shingles, charcoal, 3-tab bundle", unitPrice: 38.5, uom: "BDL", available: 240 }) };
+      return {
+        sent: j({ shipToNumber: "7654321-001", branchNumber: "1124", purpose: "estimating", lines: [{ id: "1", itemNumber: "RF-30-CHAR", quantity: 3, uom: "BD" }] }),
+        answered: j({ shipToNumber: "7654321-001", branchNumber: "1124", purpose: "estimating", lines: [{ id: "1", itemNumber: "RF-30-CHAR", quantity: 3, uom: "BD", unitPrice: 38.5, currency: { code: "USD", symbol: "$" }, status: { code: "OK", message: "Priced Successfully" } }] }),
+      };
     case "fal":
       return { sent: j({ image_url: "https://files.example/roof-1.jpg", prompt: "roof outline" }), answered: j({ image: { url: "https://files.example/roof-1-mask.png", width: 1280, height: 960 }, masks: [{ score: 0.93 }], timings: { inference: 2.1 } }) };
     default:

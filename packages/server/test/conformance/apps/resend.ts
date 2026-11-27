@@ -8,7 +8,7 @@
 import { Spec } from "../spec.js";
 import type { AppConformance, Issue } from "../types.js";
 
-const RESEND_SHA = "90a7e8ecf9ae1572c095b22ffa05aa459a71c2f5";
+const RESEND_SHA = "5ac8a5faa228424374675a9444054cd12aef1c0e";
 
 export const resendSpec = {
   name: "resend",
@@ -82,6 +82,9 @@ const resend: AppConformance = {
   allowed: [
     { op: "GET /emails", issue: /^\/data\/\d+\/(?:bcc|cc|reply_to): must be array \(got null\)$/, why: "Resend's List Sent Emails reference shows null for empty recipient fields." },
     { op: "GET /emails/{email_id}", issue: /^\/text: must be string \(got null\)$/, why: "Resend's Retrieve Sent Email reference shows null for plain text when the message contains HTML only." },
+    { op: "GET /emails/{email_id}", issue: /^\/html: must be string \(got null\)$/, why: "A message sent as plain text only has no HTML: Resend's SDK types Retrieve Sent Email as `html: string | null` (resend v6), the mirror of the null `text` its reference shows." },
+    { op: "GET /broadcasts/{id}", issue: /^\/(?:reply_to|preview_text|scheduled_at|sent_at): must be (?:array|string) \(got null\)$/, why: "Resend's Retrieve Broadcast reference shows null for reply_to, scheduled_at and sent_at on a draft, and its SDK types all four as nullable (resend v6 `Broadcast`)." },
+    { op: /^(?:GET|POST) \/audiences\/[^/]+\/contacts$/, issue: /^unmatched$/, why: "Audiences became segments and the description dropped these routes, but Resend's own SDK (resend v6) still calls /audiences/{id}/contacts when a contact call is given an audienceId, so the fake keeps answering them." },
     { op: "POST /__lookalyke/event", issue: /^unmatched$/, why: "This Lookalyke-only trigger endpoint is checked by the SDK suite for external access refusal." },
     { op: /^GET \/emails\/[^/]+\/attachments\/[^/]+\/download$/, issue: /unmatched/, why: "The attachment's download_url: on Resend it is a signed link on a storage host, not an API route. The fake serves it under its own address." },
   ],

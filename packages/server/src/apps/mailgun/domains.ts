@@ -10,6 +10,8 @@ import { MailgunState, dnsRecords, domainView, findDomain, isDomainName, makeDom
 import { domainOr404, fieldsOf, problemBody } from "./util.js";
 
 const flag = (v: string | undefined, fallback: boolean) => (v === undefined ? fallback : /^(yes|true|1)$/i.test(v));
+/** `message_ttl` in seconds, or nothing if it wasn't given as a whole number. */
+const ttl = (v: string | undefined): number | undefined => (v !== undefined && /^\d+$/.test(v) ? Number(v) : undefined);
 
 export function registerDomains(app: FakeApp) {
   for (const v of ["v3", "v4"]) {
@@ -53,6 +55,8 @@ export function registerDomains(app: FakeApp) {
         web_scheme: f.web_scheme?.[0] === "https" ? "https" : "http",
         require_tls: flag(f["require_tls"]?.[0], false),
         skip_verification: flag(f["skip_verification"]?.[0], false),
+        encrypt_incoming_message: flag(f.encrypt_incoming_message?.[0], false),
+        ...(ttl(f.message_ttl?.[0]) !== undefined ? { message_ttl: ttl(f.message_ttl?.[0]) } : {}),
       });
       lk.state.domains.push(domain);
       lk.note({ sentence: `Added the domain ${name} to Mailgun. Its DNS records are waiting to be verified`, title: "Add domain" });
@@ -71,6 +75,7 @@ export function registerDomains(app: FakeApp) {
       if (f.web_prefix?.[0]) d.web_prefix = f.web_prefix[0];
       if (f.require_tls?.[0] !== undefined) d.require_tls = flag(f.require_tls[0], d.require_tls);
       if (f.skip_verification?.[0] !== undefined) d.skip_verification = flag(f.skip_verification[0], d.skip_verification);
+      if (ttl(f.message_ttl?.[0]) !== undefined) d.message_ttl = ttl(f.message_ttl?.[0]);
       lk.note({ sentence: `Changed the settings of the domain ${d.name} on Mailgun`, title: "Update domain" });
       return c.json({ message: "Domain has been updated", domain: domainView(d) });
     });
@@ -99,6 +104,7 @@ export function registerDomains(app: FakeApp) {
     st.complaints = st.complaints.filter((x) => x.domain !== name);
     st.unsubscribes = st.unsubscribes.filter((x) => x.domain !== name);
     lk.note({ sentence: `Deleted the domain ${name} from Mailgun, with its webhooks and suppression lists`, title: "Delete domain" });
-    return c.json({ message: "Domain has been deleted" });
+    // Mailgun's own words: it deletes in the background. Here the domain is gone by the time this answers.
+    return c.json({ message: "Domain will be deleted in the background" });
   });
 }

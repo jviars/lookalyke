@@ -33,7 +33,18 @@ export type KeyExtractor =
   | { kind: "raw-authorization" } // Authorization: <key>   (Quo)
   | { kind: "header"; name: string } // x-api-key: <key>
   | { kind: "authorization-prefix"; prefix: string } // Authorization: Key <key>   (fal)
-  | { kind: "query"; name: string }; // ?key=<key>   (Google Maps)
+  | { kind: "query"; name: string } // ?key=<key>   (Google Maps)
+  /**
+   * AWS Signature Version 4: the access key id from `Authorization: AWS4-HMAC-SHA256 Credential=<id>/...` or a presigned
+   * URL's `X-Amz-Credential=<id>/...`. The id is the sandbox's PUBLIC key (it travels in clear on every request), so the
+   * request arrives as a public-key request; the app must check the signature with the secret key itself before answering.
+   */
+  | { kind: "aws-sigv4" }
+  /**
+   * HTTP Digest (RFC 7616): the `username` of `Authorization: Digest username="<id>", ...`. As with SigV4 the username is
+   * the sandbox's PUBLIC key and the app checks the response hash with the secret key (MongoDB Atlas API keys).
+   */
+  | { kind: "digest-user" };
 
 export interface Note {
   /** Plain English, first: "Card ending 0341 was declined for invoice #1043, Maple Ridge HOA, $1,240.00". */
@@ -113,8 +124,8 @@ export interface Lk<S = Record<string, any>> {
   requestId: string | null;
   /** Another app's records in this sandbox (OpenAI and Anthropic share one set of reply rules). Saved with that app. */
   stateOf(appId: string): any;
-  /** How a webhook you sent turned out: "pending" | "delivered" | "retrying" | "failed" | "waiting" (for `lookalyke listen`), and what your app answered. */
-  deliveryStatus(id: string): { state: "pending" | "delivered" | "retrying" | "failed" | "waiting"; statusCode: number | null; error: string | null } | null;
+  /** How a webhook you sent turned out: "pending" | "delivered" | "retrying" | "failed" | "waiting" (for `lookalyke listen`), and what your app answered (its status and body). */
+  deliveryStatus(id: string): { state: "pending" | "delivered" | "retrying" | "failed" | "waiting"; statusCode: number | null; error: string | null; responseBody: string | null } | null;
 }
 
 export type FakeBindings = { lk: Lk<any> };
@@ -252,6 +263,13 @@ export interface AppDefinition<S = Record<string, any>> {
   };
   /** How to sign a webhook. Default: unsigned. */
   sign?(args: SignArgs): Record<string, string>;
+  /**
+   * The body to send on this try, for a service that stamps each try rather than the event: Linear's
+   * `webhookTimestamp` is when the webhook was sent, and its SDK refuses one more than a minute old, so a retry that
+   * repeated the first body byte for byte could never be accepted. Called before `sign` on every try (retries and
+   * "Send again" included) with the body as first queued; return it unchanged when there is nothing to re-stamp.
+   */
+  restamp?(args: { body: string; payload: unknown; contentType: string; event: string; attempt: number; nowMs: number }): string;
   /** What this app can make happen from outside. */
   triggers?: Trigger<S>[];
   /** Fill the state for a named seed ("busy-spring-week"). An app with no entry keeps whatever it has. */
@@ -279,6 +297,13 @@ export interface SignArgs {
   deliveryId: string;
   /** Seconds since the epoch. */
   timestamp: number;
+  /** Which try this is: 1 the first time, 2 for the first retry (Square's square-retry-number counts from there). The engine always sets it. */
+  attempt?: number;
+  /** When the event was first queued, in milliseconds since the epoch (the same on every retry). */
+  firstSentAt?: number;
+  /** What the previous try got back, on a retry: the HTTP status, or null with `lastError` when nothing answered. */
+  lastStatus?: number | null;
+  lastError?: string | null;
 }
 
 export function defineApp<S = Record<string, any>>(def: AppDefinition<S>): AppDefinition<S> {

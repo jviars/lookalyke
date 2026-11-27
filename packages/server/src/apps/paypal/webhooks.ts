@@ -15,14 +15,21 @@ import { certificatePem, signedText, signText, verifyText } from "./pki.js";
 import { virtualWebhookId, type Lks } from "./state.js";
 import { clone, iso, issue, link, missing, notFound, ppId, route, upper, type J } from "./util.js";
 
-export const PAYPAL_EVENTS = ["CHECKOUT.ORDER.APPROVED", "CHECKOUT.ORDER.COMPLETED", "PAYMENT.AUTHORIZATION.CREATED", "PAYMENT.AUTHORIZATION.VOIDED", "PAYMENT.CAPTURE.COMPLETED", "PAYMENT.CAPTURE.DENIED", "PAYMENT.CAPTURE.REFUNDED"];
+/**
+ * The event names a webhook can ask for, worded as on developer.paypal.com/api/rest/webhooks/event-names (the Orders
+ * V2 and Payments V2 tables). Two of them are never sent to an ordinary merchant app:
+ *   CHECKOUT.ORDER.COMPLETED  "For use by marketplaces and platforms only": sent only with the platformEvents setting on.
+ *   PAYMENT.CAPTURE.DENIED    the Payments V1 name; Payments V2 sends PAYMENT.CAPTURE.DECLINED, and so does this fake.
+ */
+export const PAYPAL_EVENTS = ["CHECKOUT.ORDER.APPROVED", "CHECKOUT.ORDER.COMPLETED", "PAYMENT.AUTHORIZATION.CREATED", "PAYMENT.AUTHORIZATION.VOIDED", "PAYMENT.CAPTURE.COMPLETED", "PAYMENT.CAPTURE.DECLINED", "PAYMENT.CAPTURE.DENIED", "PAYMENT.CAPTURE.REFUNDED"];
 
 const EVENT_DESCRIPTIONS: Record<string, string> = {
   "CHECKOUT.ORDER.APPROVED": "A buyer approved a checkout order.",
   "CHECKOUT.ORDER.COMPLETED": "A checkout order is processed.",
   "PAYMENT.AUTHORIZATION.CREATED": "A payment authorization is created, approved, executed, or a future payment authorization is created.",
-  "PAYMENT.AUTHORIZATION.VOIDED": "A payment authorization is voided.",
+  "PAYMENT.AUTHORIZATION.VOIDED": "A payment authorization is voided either due to authorization reaching its 30 day validity period or authorization was manually voided using the Void Authorized Payment API.",
   "PAYMENT.CAPTURE.COMPLETED": "A payment capture completes.",
+  "PAYMENT.CAPTURE.DECLINED": "A payment capture is declined.",
   "PAYMENT.CAPTURE.DENIED": "A payment capture is denied.",
   "PAYMENT.CAPTURE.REFUNDED": "A merchant refunds a payment capture.",
 };

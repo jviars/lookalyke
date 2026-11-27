@@ -25,6 +25,8 @@ export interface AccessRec {
 export interface RefreshRec {
   issuedAt: number;
   expiresAt: number;
+  /** When the five-year limit on this sign-in runs out (it does not move when the token is refreshed). Older records have none. */
+  hardExpiresAt?: number;
   /** Intuit rotates refresh tokens; the old one keeps working for a day after the new one is issued. */
   supersededAt?: number;
   revoked?: boolean;

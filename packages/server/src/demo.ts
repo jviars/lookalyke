@@ -71,10 +71,10 @@ const json = (core: Core, path: string, init: { method?: string; headers: Record
 function calls(core: Core): Call[] {
   const bearer = (k: string) => ({ authorization: `Bearer ${k}` });
   return [
-    { app: "anthropic", label: "message", run: (k) => json(core, "/anthropic/v1/messages", { headers: { "x-api-key": k, "anthropic-version": "2023-06-01" }, body: { model: "claude-sonnet-4-5", max_tokens: 256, messages: [{ role: "user", content: "Is Dana Whitfield one of our clients?" }] } }) },
+    { app: "anthropic", label: "message", run: (k) => json(core, "/anthropic/v1/messages", { headers: { authorization: `Bearer ${k}`, "anthropic-version": "2026-10-21" }, body: { model: "claude-sonnet-5-5", max_tokens: 256, messages: [{ role: "user", content: "Is Dana Whitfield one of our clients?" }] } }) },
     { app: "stripe", label: "customers", run: (k) => new Request(url(core, "/stripe/v1/customers?limit=6"), { headers: bearer(k) }) },
     { app: "resend", label: "email", run: (k) => json(core, "/resend/emails", { headers: bearer(k), body: { from: "Maple Crew <hello@maplecrew.example>", to: ["ortega@example.com"], subject: "Invoice #1044 from Maple Crew", html: "<p>Here is invoice #1044.</p>" } }) },
-    { app: "openai", label: "chat", run: (k) => json(core, "/openai/v1/chat/completions", { headers: bearer(k), body: { model: "gpt-5-mini", messages: [{ role: "user", content: "Summarize this week's open invoices." }] } }) },
+    { app: "openai", label: "chat", run: (k) => json(core, "/openai/v1/chat/completions", { headers: bearer(k), body: { model: "gpt-6.1-terra", messages: [{ role: "user", content: "Summarize this week's open invoices." }] } }) },
     { app: "google", label: "calendar", run: (k) => new Request(url(core, "/google/calendar/v3/calendars/primary/events"), { headers: bearer(k) }) },
     {
       app: "twilio",
@@ -89,7 +89,7 @@ function calls(core: Core): Call[] {
       },
     },
     { app: "cloudflare", label: "zones", run: (k) => new Request(url(core, "/cloudflare/client/v4/zones"), { headers: bearer(k) }) },
-    { app: "abc-supply", label: "prices", run: (k) => new Request(url(core, "/abc-supply/api/product/v1/items/RF-30-CHAR"), { headers: bearer(k) }) },
+    { app: "abc-supply", label: "item", run: (k) => new Request(url(core, "/abc-supply/api/product/v1/items/RF-30-CHAR"), { headers: bearer(k) }) },
   ];
 }
 

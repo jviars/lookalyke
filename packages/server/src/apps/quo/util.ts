@@ -29,13 +29,27 @@ export interface FieldError {
 }
 
 /**
- * Quo's error body: { message, code, status, docs, title, errors? }. The code is seven digits (02 + a kind + the status),
- * like "0200404"; the kind is 00 unless the error is one of Quo's named ones (a user who opted out is 0201400).
+ * The first two digits of a v1 error code say which part of the API answered (Quo's v1 OpenAPI gives each its own
+ * constants: calls 0100404, messages 0200404, webhooks 0300404, phone numbers 0400404, contacts 0800404, users 1100404).
  */
-export function quoError(status: number, message: string, o: { code?: string; title?: string; errors?: FieldError[] } = {}): Response {
+export const FAMILIES = { calls: "01", messages: "02", webhooks: "03", "phone-numbers": "04", contacts: "08", users: "11" } as const;
+export type Family = keyof typeof FAMILIES;
+
+/** Which part of the v1 API a path belongs to (/v1/webhooks/messages is webhooks). Anything else counts as messages. */
+export const familyOf = (path: string): Family => {
+  const part = /^\/v1\/([^/?]+)/.exec(path)?.[1] ?? "";
+  return part in FAMILIES ? (part as Family) : "messages";
+};
+
+/**
+ * Quo's v1 error body: { message, code, status, docs, title, errors? }. The code is seven digits: the family (see
+ * FAMILIES), a kind, and the status, like "0200404". The kind is 00 unless the error is one of Quo's named ones (a user
+ * who opted out is 0201400, too many participants on a call list is 0101400).
+ */
+export function quoError(status: number, message: string, o: { family?: Family; code?: string; title?: string; errors?: FieldError[] } = {}): Response {
   const body: Record<string, unknown> = {
     message,
-    code: o.code ?? (status === 429 ? "RATE_LIMIT_EXCEEDED" : `0200${status}`),
+    code: o.code ?? (status === 429 ? "RATE_LIMIT_EXCEEDED" : `${FAMILIES[o.family ?? "messages"]}00${status}`),
     status,
     docs: DOCS,
     title: o.title ?? TITLES[status] ?? "Error",
@@ -44,21 +58,50 @@ export function quoError(status: number, message: string, o: { code?: string; ti
   return json(body, status);
 }
 
-/** What the pipeline answers with for a refused key, a turned-off app, and Break things' Errors mode. */
-export const pipelineError = (status: number, message: string) => quoError(status, message);
-
-export const badRequest = (message: string, errors: FieldError[] = []) => quoError(400, message, { errors });
+export const badRequest = (message: string, errors: FieldError[] = [], family: Family = "messages") => quoError(400, message, { errors, family });
 
 export const fieldError = (path: string, message: string, type = "string", value?: unknown): FieldError => ({ path, message, ...(value !== undefined ? { value } : {}), schema: { type } });
 
 /**
- * The current API's error body (Quo-Api-Version 2026-03-30): { title, message, docs, errors? }. No `code` or `status`:
- * the title names Quo's refusals ("User Opted Out").
+ * The current API's error body (Quo-Api-Version 2026-03-30): { title, message, docs, trace?, errors? }. No `code` or
+ * `status`: the title names Quo's refusals ("User Opted Out").
  */
-export function currentError(status: number, message: string, o: { title?: string; errors?: FieldError[] } = {}): Response {
+export function currentError(status: number, message: string, o: { title?: string; errors?: FieldError[]; trace?: boolean } = {}): Response {
   const body: Record<string, unknown> = { title: o.title ?? TITLES[status] ?? "Error", message, docs: DOCS };
+  if (o.trace) body.trace = trace();
   if (o.errors?.length) body.errors = o.errors;
   return json(body, status);
+}
+
+/** The id Quo puts on an error so its support can find the request: a long number, as a string. */
+export const trace = () => `${1 + Math.floor(Math.random() * 9)}${Array.from({ length: 18 }, () => Math.floor(Math.random() * 10)).join("")}`;
+
+/** The one sentence api.quo.com answers a request with when its version header is missing or isn't a version it has. */
+export const versionMessage = (version: string) => `Unsupported or missing Quo-Api-Version header. Supported versions: ${version}`;
+
+/**
+ * What api.quo.com answers for a path it doesn't have, on either API and with or without a key: its web server's own
+ * page, not a JSON error ("Cannot GET /nope").
+ */
+export function noSuchRoute(method: string, path: string): Response {
+  const esc = (x: string) => x.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  const page = `<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot ${esc(method)} ${esc(path)}</pre>\n</body>\n</html>\n`;
+  return new Response(page, { status: 404, headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": "default-src 'none'", "x-content-type-options": "nosniff" } });
+}
+
+/**
+ * What the pipeline answers with for a refused key, a turned-off app, and Break things' Errors mode. Each API has its own
+ * body, seen at api.quo.com:
+ *   - under /v1 a refused key is { error: { message, key: "Unauthorized", trace } } (the first shape of v1's 401), and the
+ *     rest are v1 errors with the path's family in the code;
+ *   - everywhere else it is the current API's { title, message, docs, trace }, with no code or status.
+ */
+export function pipelineError(status: number, message: string, path = "/v1"): Response {
+  if (/^\/v1(\/|$)/.test(path)) {
+    if (status === 401) return json({ error: { message, key: "Unauthorized", trace: trace() } }, 401);
+    return quoError(status, message, { family: familyOf(path) });
+  }
+  return currentError(status, message, { trace: status === 401 });
 }
 
 /** The current API's pages: `limit` 1 to 50 (10 by default) and `after`, the last page's `nextCursor`. Answers { data, nextCursor }. */
@@ -86,11 +129,15 @@ export const stableId = (lk: Lk<any>, prefix: string, seed: string, len = 10) =>
 
 /* ---------- paging ---------- */
 
-/** Quo pages with maxResults and an opaque pageToken; the answer is { data, totalItems, nextPageToken }. */
-export function pageOf<T>(items: T[], q: URLSearchParams, format: (x: T) => unknown): { ok: true; body: Record<string, unknown> } | { ok: false; res: Response } {
+/**
+ * v1 pages with maxResults and an opaque pageToken; the answer is { data, totalItems, nextPageToken }. Messages and calls
+ * take up to 100 a page; users and contacts up to 50 (v1's OpenAPI: `maxResults` maximum 50 on /v1/users and /v1/contacts).
+ */
+export function pageOf<T>(items: T[], q: URLSearchParams, format: (x: T) => unknown, o: { family?: Family; most?: number } = {}): { ok: true; body: Record<string, unknown> } | { ok: false; res: Response } {
+  const most = o.most ?? 100;
   const rawMax = q.get("maxResults");
   const max = rawMax === null || rawMax === "" ? 10 : Number(rawMax);
-  if (!Number.isInteger(max) || max < 1 || max > 100) return { ok: false, res: badRequest("Invalid query", [fieldError("/maxResults", "Expected integer to be between 1 and 100", "integer", rawMax)]) };
+  if (!Number.isInteger(max) || max < 1 || max > most) return { ok: false, res: badRequest("Invalid query", [fieldError("/maxResults", `Expected integer to be between 1 and ${most}`, "integer", rawMax)], o.family) };
   let offset = 0;
   const token = q.get("pageToken");
   if (token) {
@@ -99,7 +146,7 @@ export function pageOf<T>(items: T[], q: URLSearchParams, format: (x: T) => unkn
       if (typeof t.o !== "number" || !Number.isInteger(t.o) || t.o < 0) throw new Error("bad");
       offset = t.o;
     } catch {
-      return { ok: false, res: badRequest("Invalid query", [fieldError("/pageToken", "Invalid page token", "string", token)]) };
+      return { ok: false, res: badRequest("Invalid query", [fieldError("/pageToken", "Invalid page token", "string", token)], o.family) };
     }
   }
   const next = offset + max < items.length ? Buffer.from(JSON.stringify({ o: offset + max })).toString("base64url") : null;

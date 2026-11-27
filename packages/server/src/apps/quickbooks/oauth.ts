@@ -4,7 +4,8 @@
  *   GET  /connect/oauth2               our own sign-in card, plainly labelled as Lookalyke's fake (never Intuit's look)
  *   POST /connect/oauth2/decision      the card's form: pick the company, then back to redirect_uri with code, state, realmId
  *   POST /oauth2/v1/tokens/bearer      authorization_code and refresh_token grants; Basic clientId:clientSecret
- *   POST /v2/oauth2/tokens/revoke      (and /oauth2/v1/tokens/revoke) revoke a refresh token (and the access tokens it made) or an access token
+ *   POST /v2/oauth2/tokens/revoke      (and /oauth2/v1/tokens/revoke) revoke a refresh token (and the access tokens it made) or an access token;
+ *                                      400 for a token this sandbox never issued
  *   GET  /.well-known/openid-configuration   (also openid_configuration and openid_sandbox_configuration)
  *
  * The client id is the sandbox's PUBLIC key and the client secret is its secret key. A browser carries no key, so these
@@ -14,10 +15,13 @@
 import { json, lkOf, readBody, type AppDefinition, type FakeApp, type FakeContext, type Lk } from "../../define-app.js";
 import { consentError, consentPage, esc, htmlResponse, safeRedirect } from "../kit.js";
 import { COMPANY } from "./seed-data.js";
-import { CONNECT_LINK, ptIso, realmOf, same, tid, type QbState } from "./state.js";
+import { CONNECT_LINK, realmOf, same, tid, type QbState } from "./state.js";
 
 const ACCESS_SECONDS = 3600;
 const REFRESH_SECONDS = 8726400;
+// "All refresh tokens have a maximum validity period of five years" (Intuit's authorization FAQ; in force since 2026).
+// Refreshing moves the 100-day expiry along but never this one.
+const HARD_SECONDS = 157680000;
 const CODE_MS = 5 * 60 * 1000;
 const GRACE_MS = 24 * 3600 * 1000;
 const DEFAULT_SCOPE = "com.intuit.quickbooks.accounting";
@@ -98,11 +102,13 @@ function issue(lk: Lk<any>, refreshToken: string | null) {
   return access;
 }
 
-function newRefresh(lk: Lk<any>): string {
+/** A new refresh token. `hardExpiresAt` is carried over from the token it replaces, so the five years count from the sign-in. */
+function newRefresh(lk: Lk<any>, hardExpiresAt?: number): string {
   const s = st(lk);
   const now = lk.now();
+  const hard = hardExpiresAt ?? now + HARD_SECONDS * 1000;
   const token = lk.token("AB11");
-  s.oauth.refresh[token] = { issuedAt: now, expiresAt: now + REFRESH_SECONDS * 1000 };
+  s.oauth.refresh[token] = { issuedAt: now, expiresAt: Math.min(now + REFRESH_SECONDS * 1000, hard), hardExpiresAt: hard };
   return token;
 }
 
@@ -115,7 +121,16 @@ export function oauthRoutes(app: FakeApp) {
     if (q.client_id !== lk.sandbox.publicKey) return htmlResponse(consentError("QuickBooks", "Unknown client", "That client_id does not belong to this sandbox. Copy the Client ID from Connect."), 400);
     if (!redirect || !safeRedirect(redirect)) return htmlResponse(consentError("QuickBooks", "No place to send you back to", "The sign-in link needs a redirect_uri that is a web address."), 400);
     if (q.response_type && q.response_type !== "code") return htmlResponse(consentError("QuickBooks", "Unsupported response_type", "QuickBooks signs in with response_type=code."), 400);
-    const scope = q.scope || DEFAULT_SCOPE;
+    // `scope` is required, and "if the authorization request has a scope issue, the server sends an invalid_scope error"
+    // (Intuit's OAuth 2.0 guide, step 11). Which scopes an app may ask for is not checked: only that it asked for some.
+    if (!(q.scope ?? "").trim()) {
+      const to = new URL(redirect);
+      to.searchParams.set("error", "invalid_scope");
+      if (q.state) to.searchParams.set("state", q.state);
+      lk.note({ sentence: "QuickBooks sent a sign-in back with invalid_scope: the link had no scope", title: "Open sign-in page", why: { text: `The sign-in link needs a scope, such as scope=${DEFAULT_SCOPE}.`, linkLabel: "See Connect", to: CONNECT_LINK }, attention: true });
+      return new Response(null, { status: 302, headers: { location: to.toString(), "cache-control": "no-store" } });
+    }
+    const scope = q.scope!;
     const realm = realmOf(lk);
     let page = consentPage({
       service: "QuickBooks",
@@ -161,8 +176,19 @@ export function oauthRoutes(app: FakeApp) {
 
     const now = lk.now();
     const grant = String(form.grant_type ?? "");
+    // The time left of the five years is only sent when asked for: the `x-include-refresh-token-hard-expires-in: true`
+    // header of Intuit's examples, or the `x_refresh_token_hard_expires_in=true` field its parameter table lists.
+    const wantsHard = (c.req.header("x-include-refresh-token-hard-expires-in") ?? "").toLowerCase() === "true" || String(form.x_refresh_token_hard_expires_in ?? "").toLowerCase() === "true";
     const respond = (access: string, refresh: string) => {
-      const out = { token_type: "bearer", access_token: access, refresh_token: refresh, expires_in: ACCESS_SECONDS, x_refresh_token_expires_in: REFRESH_SECONDS };
+      const rec = s.oauth.refresh[refresh]!;
+      const out = {
+        token_type: "bearer",
+        access_token: access,
+        refresh_token: refresh,
+        expires_in: ACCESS_SECONDS,
+        x_refresh_token_expires_in: Math.max(0, Math.floor((rec.expiresAt - now) / 1000)),
+        ...(wantsHard ? { x_refresh_token_hard_expires_in: Math.max(0, Math.floor(((rec.hardExpiresAt ?? now + HARD_SECONDS * 1000) - now) / 1000)) } : {}),
+      };
       return json(out, 200, { "cache-control": "no-store", pragma: "no-cache", intuit_tid: tid() });
     };
 
@@ -172,7 +198,10 @@ export function oauthRoutes(app: FakeApp) {
       if (!rec || rec.used || rec.issuedAt + CODE_MS < now) {
         return tokenError(lk, 400, "invalid_grant", rec?.used ? "That authorization code was already used. A code works once." : rec ? "That authorization code expired (they last 5 minutes)." : "That authorization code was not issued by this sandbox's sign-in page.", "QuickBooks turned down a token request: the authorization code was not valid");
       }
-      if (form.redirect_uri && String(form.redirect_uri) !== rec.redirectUri) return tokenError(lk, 400, "invalid_grant", "The redirect_uri has to be the same one the sign-in link used.", "QuickBooks turned down a token request: redirect_uri did not match the sign-in link");
+      // Intuit lists redirect_uri as required here. The error it answers for a missing one is not documented; invalid_request
+      // is OAuth's own name for a required parameter that was left out.
+      if (!form.redirect_uri) return tokenError(lk, 400, "invalid_request", "The token request needs redirect_uri, the same one the sign-in link used.", "QuickBooks turned down a token request: no redirect_uri was sent");
+      if (String(form.redirect_uri) !== rec.redirectUri) return tokenError(lk, 400, "invalid_grant", "The redirect_uri has to be the same one the sign-in link used.", "QuickBooks turned down a token request: redirect_uri did not match the sign-in link");
       rec.used = true;
       const refresh = newRefresh(lk);
       const access = issue(lk, refresh);
@@ -186,10 +215,16 @@ export function oauthRoutes(app: FakeApp) {
       const rec = s.oauth.refresh[old];
       // A refresh token this sandbox issued is held to its rules; any other value is accepted, so an app can start from a
       // refresh token it already keeps in its settings without going through the sign-in page first.
-      if (rec && (rec.revoked || rec.expiresAt < now || (rec.supersededAt && rec.supersededAt + GRACE_MS < now)))
-        return tokenError(lk, 400, "invalid_grant", rec.revoked ? "That refresh token was revoked." : "That refresh token has expired or was replaced more than a day ago.", "QuickBooks turned down a token request: the refresh token is no longer valid");
+      if (rec && (rec.revoked || rec.expiresAt < now || (rec.hardExpiresAt !== undefined && rec.hardExpiresAt < now) || (rec.supersededAt && rec.supersededAt + GRACE_MS < now)))
+        return tokenError(
+          lk,
+          400,
+          "invalid_grant",
+          rec.revoked ? "That refresh token was revoked." : rec.hardExpiresAt !== undefined && rec.hardExpiresAt < now ? "That sign-in is more than five years old, the longest a refresh token lasts. Sign in again." : "That refresh token has expired or was replaced more than a day ago.",
+          "QuickBooks turned down a token request: the refresh token is no longer valid",
+        );
       if (!rec && /lkt_/.test(old)) return tokenError(lk, 400, "invalid_grant", "That refresh token looks like one of this sandbox's but it is not in its records (the sandbox was reset?).", "QuickBooks turned down a token request: unknown refresh token");
-      const fresh = newRefresh(lk);
+      const fresh = newRefresh(lk, rec?.hardExpiresAt);
       if (rec && !rec.supersededAt) rec.supersededAt = now;
       const access = issue(lk, fresh);
       lk.note({ sentence: "Your app refreshed its QuickBooks access token", title: "Refresh access token", tag: "other" });
@@ -212,12 +247,20 @@ export function oauthRoutes(app: FakeApp) {
       for (const rec of Object.values(s.oauth.access)) if (rec.refresh === token) rec.expiresAt = 0;
     } else if (s.oauth.access[token]) {
       s.oauth.access[token]!.expiresAt = 0;
+    } else {
+      // "If it didn't, or there was an error, you'll see status_code 400" (Intuit's OAuth 2.0 guide, step 16). The body of
+      // that answer is not documented; this one is OAuth's plain { error }.
+      return tokenError(lk, 400, "invalid_request", "That token is not one this sandbox issued, so there was nothing to revoke.", "QuickBooks turned down a revoke request: it does not know that token");
     }
     lk.note({ sentence: "Your app disconnected from QuickBooks (revoked a token)", title: "Revoke token", tag: "other" });
     return new Response(null, { status: 200, headers: { intuit_tid: tid(), "cache-control": "no-store" } });
   });
 
   /* ----- discovery ----- */
+  // Field for field what https://developer.api.intuit.com/.well-known/openid_configuration answers, with this sandbox's
+  // addresses, minus `userinfo_endpoint` and `jwks_uri`: this fake has no OpenID Connect (no id_token, no user info, no
+  // keys), so it does not name addresses it would not answer at. The scopes listed are Intuit's own list, which holds
+  // only the OpenID ones; the accounting and payment scopes work without being in it, as they do at Intuit.
   app.get("/.well-known/:doc", (c) => {
     const lk = lkOf<QbState>(c);
     if (!DISCOVERY.test(`/.well-known/${c.req.param("doc")}`)) return json({ error: "not_found" }, 404);
@@ -230,10 +273,9 @@ export function oauthRoutes(app: FakeApp) {
         response_types_supported: ["code"],
         subject_types_supported: ["public"],
         id_token_signing_alg_values_supported: ["RS256"],
-        scopes_supported: ["openid", "profile", "email", "phone", "address", DEFAULT_SCOPE, "com.intuit.quickbooks.payment"],
+        scopes_supported: ["openid", "email", "profile", "address", "phone"],
         token_endpoint_auth_methods_supported: ["client_secret_post", "client_secret_basic"],
         claims_supported: ["aud", "exp", "iat", "iss", "realmid", "sub"],
-        generated_at: ptIso(lk.now()),
       },
       200,
       { "cache-control": "no-store" },

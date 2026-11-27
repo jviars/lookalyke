@@ -80,6 +80,7 @@ export class Core {
       store: this.store,
       config: opts.config,
       signerFor: (appId) => this.apps.get(appId)?.sign?.bind(this.apps.get(appId)),
+      restampFor: (appId) => this.apps.get(appId)?.restamp?.bind(this.apps.get(appId)),
       onChange: (d) => this.onDelivery(d),
       relay: this.relay,
     });
@@ -311,7 +312,7 @@ export class Core {
       requestId: o.requestId,
       deliveryStatus: (id: string) => {
         const d = self.store.getDelivery(id);
-        return d ? { state: d.state, statusCode: d.statusCode, error: d.error } : null;
+        return d ? { state: d.state, statusCode: d.statusCode, error: d.error, responseBody: d.responseBody } : null;
       },
       stateOf: (appId: string) => {
         const other = self.apps.get(appId);

@@ -42,12 +42,13 @@ export function eventsFor(method: string, path: string, res: any): Made[] {
   if (method === "POST" && at(/^\/v1\/users\/[^/]+\/(ban|unban|lock|unlock)$/)) return [user("user.updated")];
   if (method === "DELETE" && at(/^\/v1\/users\/[^/]+$/)) return [{ type: "user.deleted", data: { deleted: true, id: res.id, object: "user" }, about: res.id }];
   if (method === "POST" && at(/^\/v1\/organizations$/)) return [{ type: "organization.created", data: res, about: res.name }];
-  if (method === "PATCH" && at(/^\/v1\/organizations\/[^/]+(\/metadata)?$/)) return [{ type: "organization.updated", data: res, about: res.name }];
+  if ((method === "PATCH" && at(/^\/v1\/organizations\/[^/]+(\/metadata)?$/)) || (method === "PUT" && at(/^\/v1\/organizations\/[^/]+\/metadata$/))) return [{ type: "organization.updated", data: res, about: res.name }];
   if (method === "DELETE" && at(/^\/v1\/organizations\/[^/]+$/)) return [{ type: "organization.deleted", data: { deleted: true, id: res.id, object: "organization" }, about: res.id }];
   if (method === "POST" && at(/^\/v1\/organizations\/[^/]+\/memberships$/)) return [{ type: "organizationMembership.created", data: res, about: `${emailOf(res.public_user_data) === "a user" ? res.public_user_data?.identifier : emailOf(res.public_user_data)} in ${res.organization?.name ?? "an organization"}` }];
   if (method === "PATCH" && at(/^\/v1\/organizations\/[^/]+\/memberships\/[^/]+$/)) return [{ type: "organizationMembership.updated", data: res, about: `${res.public_user_data?.identifier ?? "a member"} in ${res.organization?.name ?? "an organization"}` }];
   if (method === "DELETE" && at(/^\/v1\/organizations\/[^/]+\/memberships\/[^/]+$/)) return [{ type: "organizationMembership.deleted", data: res, about: `${res.public_user_data?.identifier ?? "a member"} in ${res.organization?.name ?? "an organization"}` }];
   if (method === "POST" && at(/^\/v1\/organizations\/[^/]+\/invitations$/)) return [{ type: "organizationInvitation.created", data: res, about: res.email_address }];
+  if (method === "POST" && at(/^\/v1\/organizations\/[^/]+\/invitations\/bulk$/)) return (Array.isArray(res.data) ? res.data : []).map((i: any) => ({ type: "organizationInvitation.created", data: i, about: i?.email_address }));
   if (method === "POST" && at(/^\/v1\/organizations\/[^/]+\/invitations\/[^/]+\/revoke$/)) return [{ type: "organizationInvitation.revoked", data: res, about: res.email_address }];
   if (method === "POST" && at(/^\/v1\/sessions$/)) return [{ type: "session.created", data: res, about: res.user_id }];
   if (method === "POST" && at(/^\/v1\/sessions\/[^/]+\/revoke$/)) return [{ type: "session.revoked", data: res, about: res.user_id }];

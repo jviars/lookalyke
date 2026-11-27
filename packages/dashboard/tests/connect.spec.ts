@@ -608,6 +608,8 @@ test.describe("First-build findings", () => {
   test("every request keeps its answer and how long it took (no empty panels)", async ({ page }) => {
     await demo.go(page, "/services/stripe", { pin: true });
     const rows = page.locator(".req");
+    // The list arrives a moment after the page's load event; count() does not wait for it.
+    await expect(rows.first()).toBeVisible();
     const n = await rows.count();
     expect(n).toBeGreaterThan(15);
     for (let i = 0; i < n; i++) {
@@ -624,6 +626,8 @@ test.describe("First-build findings", () => {
     for (const id of ["twilio", "quo", "resend", "openai", "anthropic", "google", "cloudflare", "fal", "abc-supply"]) {
       await demo.go(page, `/services/${id}?view=requests&tab=requests`, { pin: true });
       const rows = page.locator(".req");
+      // Wait for the list: without this the loop below can run over an empty page and check nothing.
+      await expect(rows.first(), id).toBeVisible();
       const n = await rows.count();
       for (let i = 0; i < n; i++) {
         await rows.nth(i).click();

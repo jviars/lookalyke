@@ -273,13 +273,20 @@ function markFailed(lk: Lk<StripeState>, inv: Rec): void {
   emitEvent(lk, "invoice.updated", inv, { previous: changed(before, inv) });
 }
 
+/**
+ * An invoice that can still be paid: open, or written off as uncollectible. Stripe's status table
+ * (docs.stripe.com/invoicing/integration/workflow-transitions) has both rows for an uncollectible one:
+ * pay -> `invoice.paid` -> `paid`, and pay (failing) -> `invoice.payment_failed` -> still `uncollectible`.
+ */
+const payable = (inv: Rec | undefined): inv is Rec => !!inv && (inv.status === "open" || inv.status === "uncollectible");
+
 links.onIntentSucceeded = (lk, pi, charge) => {
   const inv = pi._invoice ? byId(lk.state.invoices, pi._invoice) : undefined;
-  if (inv && inv.status === "open") markPaid(lk, inv, pi, charge);
+  if (payable(inv)) markPaid(lk, inv, pi, charge);
 };
 links.onIntentFailed = (lk, pi) => {
   const inv = pi._invoice ? byId(lk.state.invoices, pi._invoice) : undefined;
-  if (inv && inv.status === "open") markFailed(lk, inv);
+  if (payable(inv)) markFailed(lk, inv);
 };
 
 export interface PayOptions {

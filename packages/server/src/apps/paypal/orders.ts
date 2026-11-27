@@ -109,7 +109,12 @@ export function orderLinks(lk: Lks, o: J): J[] {
   return out;
 }
 
-export const captureLinks = (lk: Lks, c: J, orderId: string) => [link(`${lk.appUrl}/v2/payments/captures/${c.id}`, "self"), link(`${lk.appUrl}/v2/payments/captures/${c.id}/refund`, "refund", "POST"), link(orderPath(lk, orderId), "up")];
+/** `up` is what the capture came from: the authorization it was captured from (as in PayPal's capture-authorization samples), else the order. */
+export const captureLinks = (lk: Lks, c: J, orderId: string) => [
+  link(`${lk.appUrl}/v2/payments/captures/${c.id}`, "self"),
+  link(`${lk.appUrl}/v2/payments/captures/${c.id}/refund`, "refund", "POST"),
+  link(c._auth_id ? `${lk.appUrl}/v2/payments/authorizations/${c._auth_id}` : orderPath(lk, orderId), "up"),
+];
 export const authorizationLinks = (lk: Lks, a: J, orderId: string) => {
   const self = `${lk.appUrl}/v2/payments/authorizations/${a.id}`;
   const open = a.status === "CREATED" || a.status === "PARTIALLY_CAPTURED";
@@ -138,6 +143,23 @@ export function orderView(lk: Lks, o: J): J {
 }
 
 const minimal = (lk: Lks, o: J): J => ({ id: o.id, status: o.status, links: orderLinks(lk, o) });
+
+/**
+ * What capture and authorize answer unless `Prefer: return=representation` is sent ("By default, the response is
+ * minimal", Orders v2 reference). PayPal's samples for it carry id, status, payment_source, payer, links and, for each
+ * purchase unit, only reference_id, shipping and payments: no intent, no amounts, no items, no times.
+ */
+function settled(lk: Lks, o: J): J {
+  const v = orderView(lk, o);
+  return compact({
+    id: v.id,
+    status: v.status,
+    payment_source: v.payment_source,
+    purchase_units: (v.purchase_units ?? []).map((u: J) => compact({ reference_id: u.reference_id, shipping: u.shipping, payments: u.payments })),
+    payer: v.payer,
+    links: v.links,
+  });
+}
 
 /* ------------------------------------------------------------------ */
 /* What happens to an order                                            */
@@ -230,6 +252,11 @@ const addTo = (unit: J, kind: "captures" | "authorizations" | "refunds", item: J
 
 function checkCapturable(order: J, action: "capture" | "authorize") {
   const wrongIntent = (order.intent === "AUTHORIZE") !== (action === "authorize");
+  // PayPal words this one by direction: the Orders reference's 422 sample for capturing an AUTHORIZE order, and the
+  // error list's text for authorizing a CAPTURE order (the one in ISSUES).
+  if (wrongIntent && action === "capture") {
+    throw ppError("UNPROCESSABLE_ENTITY", [{ location: "body", issue: "ACTION_DOES_NOT_MATCH_INTENT", description: "The order was created with an intent of `AUTHORIZE`. To complete authorization, use `/v2/checkout/orders/{order_id}/authorize`. Or, alternately create an order with an intent of `CAPTURE`." }]);
+  }
   if (wrongIntent) throw issue("ACTION_DOES_NOT_MATCH_INTENT");
   if (order.status === "COMPLETED") throw issue(action === "authorize" ? "ORDER_ALREADY_AUTHORIZED" : "ORDER_ALREADY_CAPTURED");
   if (order.status === "VOIDED") throw ppError("UNPROCESSABLE_ENTITY", [{ issue: "ORDER_ALREADY_COMPLETED", description: "The order was voided." }]);
@@ -269,7 +296,9 @@ export function captureOrder(lk: Lks, order: J, body: J, opts: { silent?: boolea
   order.update_time = iso(now);
   if (!opts.silent) {
     for (const u of order.purchase_units) for (const c of u.payments.captures) emitPayPal(lk, "PAYMENT.CAPTURE.COMPLETED", "capture", standaloneCapture(lk, c, order.id), `Payment completed for ${summaryAmount(c.amount)}`);
-    emitPayPal(lk, "CHECKOUT.ORDER.COMPLETED", "checkout-order", orderView(lk, order), "A checkout order is processed");
+    // "CHECKOUT.ORDER.COMPLETED: A checkout order is processed. Note: For use by marketplaces and platforms only."
+    // (developer.paypal.com/api/rest/webhooks/event-names). An ordinary merchant app gets PAYMENT.CAPTURE.COMPLETED.
+    if (lk.settings.platformEvents === true) emitPayPal(lk, "CHECKOUT.ORDER.COMPLETED", "checkout-order", orderView(lk, order), "A checkout order is processed");
   }
   return order;
 }
@@ -343,6 +372,8 @@ export function patchOrder(order: J, ops: unknown) {
     const [head, ...tail] = rest;
     if (head === "amount" && !tail.length) {
       if (op.op === "remove") throw issue("FIELD_NOT_PATCHABLE", { field: op.path, value: "" });
+      // The Orders reference lists `purchase_units[].amount` as replace only; an amount is always there already.
+      if (op.op === "add") throw issue("INVALID_PATCH_OPERATION", { field: `${at}/op`, value: "add" });
       unit.amount = checkAmount(op.value, `${at}/value`, unit.items);
     } else if (head && ["description", "custom_id", "invoice_id", "soft_descriptor"].includes(head) && !tail.length) {
       if (op.op === "remove") delete unit[head];
@@ -366,17 +397,31 @@ export function patchOrder(order: J, ops: unknown) {
 /* Routes                                                              */
 /* ------------------------------------------------------------------ */
 
-const prefersRepresentation = (c: { req: { header(n: string): string | undefined } }) => /return=representation/i.test(c.req.header("prefer") ?? "");
+type Headed = { req: { header(n: string): string | undefined } };
+const prefersRepresentation = (c: Headed) => /return=representation/i.test(c.req.header("prefer") ?? "");
+
+/**
+ * A repeated PayPal-Request-Id. The Orders reference: "A successful response to an idempotent request returns the HTTP
+ * `200 OK` status code", and the idempotency page: "PayPal provides the status of a request at the current time and not
+ * the status of the original request." So the order is shown as it is now, in the form this request asks for, with 200.
+ */
+function replayed(lk: Lks, c: Headed, scope: string, reqId: string | undefined, short: (lk: Lks, o: J) => J): Response | null {
+  const hit = idemGet(lk.state, scope, reqId);
+  if (!hit) return null;
+  const order = hit.ref ? findOrder(lk.state, hit.ref) : undefined;
+  if (!order) return json(hit.body, hit.status); // kept from before orders were remembered by id
+  return json(prefersRepresentation(c) ? orderView(lk, order) : short(lk, order), 200);
+}
 
 export function mountOrders(app: FakeApp) {
   app.post("/v2/checkout/orders", route(async (c, lk: Lks) => {
     const body = await readBody(c);
     const reqId = c.req.header("paypal-request-id");
-    const replay = idemGet(lk.state, "order", reqId);
-    if (replay) return json(replay.body, replay.status);
+    const replay = replayed(lk, c, "order", reqId, minimal);
+    if (replay) return replay;
     const order = createOrder(lk, body);
     const reply = prefersRepresentation(c) ? orderView(lk, order) : minimal(lk, order);
-    idemSet(lk.state, "order", reqId, { status: 201, body: reply });
+    idemSet(lk.state, "order", reqId, { status: 201, body: reply, ref: order.id });
     lk.note({ sentence: `Created a ${orderTotal(order)} PayPal order (${order.status === "CREATED" ? "waiting for the buyer to approve" : "waiting for the buyer"})`, title: "Create order", idempotencyKey: reqId, tag: "payments" });
     return json(reply, 201);
   }));
@@ -401,12 +446,12 @@ export function mountOrders(app: FakeApp) {
     const order = findOrder(lk.state, c.req.param("id"));
     if (!order) throw notFound();
     const reqId = c.req.header("paypal-request-id");
-    const replay = idemGet(lk.state, `capture:${order.id}`, reqId);
-    if (replay) return json(replay.body, replay.status);
+    const replay = replayed(lk, c, `capture:${order.id}`, reqId, settled);
+    if (replay) return replay;
     const wasCreated = order.status === "CREATED" || order.status === "PAYER_ACTION_REQUIRED";
     captureOrder(lk, order, await readBody(c));
-    const reply = orderView(lk, order);
-    idemSet(lk.state, `capture:${order.id}`, reqId, { status: 201, body: reply });
+    const reply = prefersRepresentation(c) ? orderView(lk, order) : settled(lk, order);
+    idemSet(lk.state, `capture:${order.id}`, reqId, { status: 201, body: reply, ref: order.id });
     lk.note({ sentence: `Took a ${orderTotal(order)} PayPal payment from ${buyerName(order)}${wasCreated ? " (approved automatically)" : ""}`, title: `Capture ${buyerName(order)}`, idempotencyKey: reqId, tag: "payments" });
     return json(reply, 201);
   }));
@@ -415,11 +460,11 @@ export function mountOrders(app: FakeApp) {
     const order = findOrder(lk.state, c.req.param("id"));
     if (!order) throw notFound();
     const reqId = c.req.header("paypal-request-id");
-    const replay = idemGet(lk.state, `authorize:${order.id}`, reqId);
-    if (replay) return json(replay.body, replay.status);
+    const replay = replayed(lk, c, `authorize:${order.id}`, reqId, settled);
+    if (replay) return replay;
     authorizeOrder(lk, order, await readBody(c));
-    const reply = orderView(lk, order);
-    idemSet(lk.state, `authorize:${order.id}`, reqId, { status: 201, body: reply });
+    const reply = prefersRepresentation(c) ? orderView(lk, order) : settled(lk, order);
+    idemSet(lk.state, `authorize:${order.id}`, reqId, { status: 201, body: reply, ref: order.id });
     lk.note({ sentence: `Held ${orderTotal(order)} on ${buyerName(order)}'s PayPal account (authorized, not captured yet)`, title: `Authorize ${buyerName(order)}`, idempotencyKey: reqId, tag: "payments" });
     return json(reply, 201);
   }));

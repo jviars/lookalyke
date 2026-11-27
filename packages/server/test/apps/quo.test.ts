@@ -75,21 +75,51 @@ describe("keys and Quo's error format", () => {
   it("the bare key in the Authorization header works; a missing or wrong key is 401 in Quo's own format", async () => {
     expect((await q("/v1/phone-numbers")).status).toBe(200);
     expect((await q("/v1/phone-numbers", { headers: { authorization: `Bearer ${srv.sandbox.secretKey}` } })).status).toBe(200);
+    // v1 answers a refused key with { error: { message, key, trace } }, as api.quo.com does, not with v1's usual error body.
     const none = await fetch(`${srv.url}/quo/v1/phone-numbers`);
     expect(none.status).toBe(401);
-    expect(await none.json()).toMatchObject({ code: "0200401", status: 401, docs: "https://quo.com/docs", title: "Unauthorized" });
+    const noneBody = (await none.json()) as any;
+    expect(Object.keys(noneBody)).toEqual(["error"]);
+    expect(noneBody.error).toMatchObject({ key: "Unauthorized" });
+    expect(typeof noneBody.error.message).toBe("string");
+    expect(noneBody.error.trace).toMatch(/^\d{19}$/);
     const wrong = await q("/v1/phone-numbers", { key: "lk_secret_0000000000000000" });
     expect(wrong.status).toBe(401);
     const j = (await wrong.json()) as any;
-    expect(typeof j.message).toBe("string");
+    expect(j.error.key).toBe("Unauthorized");
+    expect(typeof j.error.message).toBe("string");
     expect(JSON.stringify(j)).not.toContain(srv.sandbox.secretKey);
   });
 
-  it("an unknown route is 404 in Quo's format, and Activity says so", async () => {
+  it("an unknown route is 404 with the page api.quo.com answers, and Activity says so", async () => {
     const res = await q("/v1/nothing");
     expect(res.status).toBe(404);
-    expect(await res.json()).toMatchObject({ code: "0200404", status: 404, title: "Not Found", docs: "https://quo.com/docs" });
+    expect(res.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    expect(await res.text()).toContain("<pre>Cannot GET /v1/nothing</pre>");
     expect(rows().find((r) => r.path === "/v1/nothing")!.sentence).toBe("Your app asked Quo for something this fake doesn't have (GET /v1/nothing)");
+    const post = await q("/nothing/<here>", { method: "POST", json: {} });
+    expect(post.status).toBe(404);
+    expect(await post.text()).toContain("<pre>Cannot POST /nothing/%3Chere%3E</pre>");
+  });
+
+  it("a v1 error code starts with the part of the API that answered", async () => {
+    const code = async (path: string) => ((await (await q(path)).json()) as any).code as string;
+    expect(await code("/v1/calls/AC123")).toBe("0100404");
+    expect(await code(`/v1/messages/AC${"0".repeat(32)}`)).toBe("0200404");
+    expect(await code("/v1/webhooks/WHnope")).toBe("0300404");
+    expect(await code("/v1/webhooks/nope")).toBe("0300400");
+    expect(await code("/v1/phone-numbers/PN0000000000")).toBe("0400404");
+    expect(await code("/v1/phone-numbers/xyz")).toBe("0400400");
+    expect(await code("/v1/contacts/nope")).toBe("0800404");
+    expect(await code("/v1/users/USnope")).toBe("1100404");
+    expect(await code("/v1/calls")).toBe("0100400");
+    const many = await q(`/v1/calls?phoneNumberId=${numberId}&participants=%2B15550000001&participants=%2B15550000002`);
+    expect(await many.json()).toMatchObject({ code: "0101400", status: 400, title: "Too Many Participants" });
+    // Break things answers in the family of the path that was asked, too.
+    srv.core.setBehavior(srv.sandbox.id, "quo", { mode: "errors", errorStatus: 500 });
+    const broken = await q("/v1/contacts");
+    srv.core.setBehavior(srv.sandbox.id, "quo", { mode: "normal" });
+    expect(await broken.json()).toMatchObject({ code: "0800500", status: 500, title: "Unexpected" });
   });
 
   it("Break things: Errors answers Quo's format", async () => {
@@ -114,6 +144,9 @@ describe("phone numbers", () => {
     expect(j.data[0]).toMatchObject({ number: BUSINESS, formattedNumber: "(555) 010-0100", name: "Maple Crew" });
     expect(j.data[0].id).toMatch(/^PN[0-9a-f]{10}$/);
     expect(Object.keys(j.data[0]).sort()).toEqual(["createdAt", "formattedNumber", "forward", "groupId", "id", "name", "number", "portRequestId", "portingStatus", "restrictions", "symbol", "updatedAt", "users"]);
+    // Each person on the number carries the number's group, as v1's schema requires.
+    expect(Object.keys(j.data[0].users[0]).sort()).toEqual(["email", "firstName", "groupId", "id", "lastName", "role"]);
+    expect(j.data[0].users[0].groupId).toBe(j.data[0].groupId);
     const one = await q(`/v1/phone-numbers/${numberId}`);
     expect(((await one.json()) as any).data.id).toBe(numberId);
     expect((await q("/v1/phone-numbers/PN0000000000")).status).toBe(404);
@@ -216,6 +249,10 @@ describe("texts", () => {
     expect(none).toEqual({ data: [], totalItems: 0, nextPageToken: null });
     const future = (await (await q(`/v1/messages?phoneNumberId=${numberId}&participants=${encodeURIComponent(who)}&createdAfter=2999-01-01T00:00:00Z`)).json()) as any;
     expect(future.totalItems).toBe(0);
+    // `since` is deprecated and behaves as createdBefore at Quo: a date in the past finds nothing, one in the future everything.
+    const since = async (when: string) => ((await (await q(`/v1/messages?phoneNumberId=${numberId}&participants=${encodeURIComponent(who)}&since=${when}`)).json()) as any).totalItems;
+    expect(await since("2000-01-01T00:00:00Z")).toBe(0);
+    expect(await since("2999-01-01T00:00:00Z")).toBe(5);
     // the questions Quo insists on
     for (const bad of ["", `?phoneNumberId=${numberId}`, `?participants=${encodeURIComponent(who)}`, `?phoneNumberId=${numberId}&participants=nope`, `?phoneNumberId=${numberId}&participants=${encodeURIComponent(who)}&maxResults=500`, `?phoneNumberId=${numberId}&participants=${encodeURIComponent(who)}&pageToken=garbage`]) {
       const res = await q(`/v1/messages${bad}`);
@@ -586,14 +623,25 @@ describe("contacts", () => {
     expect(filtered.data.map((c: any) => c.id)).toEqual([data.id]);
 
     expect(((await (await q(`/v1/contacts/${data.id}`)).json()) as any).data.id).toBe(data.id);
-    const patched = ((await (await q(`/v1/contacts/${data.id}`, { method: "PATCH", json: { defaultFields: { role: "Manager" } } })).json()) as any).data;
-    expect(patched.defaultFields).toMatchObject({ role: "Manager", firstName: "Dana", company: "Whitfield Home" });
+    // PATCH replaces: the emails, phone numbers and custom fields a request leaves out are removed from the contact.
+    const kept = ((await (await q(`/v1/contacts/${data.id}`, { method: "PATCH", json: { defaultFields: { role: "Manager", phoneNumbers: [{ name: "Mobile", value: DANA }] } } })).json()) as any).data;
+    expect(kept.defaultFields).toMatchObject({ role: "Manager", firstName: "Dana", company: "Whitfield Home", emails: [] });
+    expect(kept.defaultFields.phoneNumbers).toMatchObject([{ name: "Mobile", value: DANA }]);
+    const patched = ((await (await q(`/v1/contacts/${data.id}`, { method: "PATCH", json: { defaultFields: { role: "Owner" } } })).json()) as any).data;
+    expect(patched.defaultFields).toMatchObject({ role: "Owner", firstName: "Dana", company: "Whitfield Home", emails: [], phoneNumbers: [] });
+    expect(patched.customFields).toEqual([]);
     expect(patched.updatedAt >= patched.createdAt).toBe(true);
+    expect(((await (await q(`/v1/contacts/${data.id}`)).json()) as any).data.defaultFields.phoneNumbers).toEqual([]);
 
     expect((await q(`/v1/contacts/${data.id}`, { method: "DELETE" })).status).toBe(204);
     const gone = await q(`/v1/contacts/${data.id}`);
     expect(gone.status).toBe(404);
-    expect(await gone.json()).toMatchObject({ code: "0200404" });
+    expect(await gone.json()).toMatchObject({ code: "0800404" });
+    // Contacts and users page up to 50 at a time; messages and calls up to 100.
+    const tooMany = await q("/v1/contacts?maxResults=51");
+    expect(tooMany.status).toBe(400);
+    expect(await tooMany.json()).toMatchObject({ code: "0800400", errors: [{ path: "/maxResults" }] });
+    expect((await q("/v1/contacts?maxResults=50")).status).toBe(200);
     expect((await q(`/v1/contacts/${data.id}`, { method: "PATCH", json: {} })).status).toBe(404);
   });
 
@@ -609,7 +657,7 @@ describe("contacts", () => {
     await q("/v1/contacts", { method: "POST", json: { defaultFields: { firstName: "One" }, externalId: "dup" } });
     const dup = await q("/v1/contacts", { method: "POST", json: { defaultFields: { firstName: "Two" }, externalId: "dup" } });
     expect(dup.status).toBe(409);
-    expect(await dup.json()).toMatchObject({ code: "0200409", title: "Conflict" });
+    expect(await dup.json()).toMatchObject({ code: "0800409", title: "Conflict" });
   });
 });
 
@@ -623,6 +671,11 @@ describe("calls and users", () => {
     const users = (await (await q("/v1/users")).json()) as any;
     expect(users.totalItems).toBe(1);
     expect(users.data[0]).toMatchObject({ role: "owner" });
+    expect((await q("/v1/users?maxResults=50")).status).toBe(200);
+    const tooMany = await q("/v1/users?maxResults=100");
+    expect(tooMany.status).toBe(400);
+    expect(await tooMany.json()).toMatchObject({ code: "1100400" });
+    expect((await q(`/v1/calls?phoneNumberId=${numberId}&participants=${encodeURIComponent(DANA)}&maxResults=100`)).status).toBe(200);
     expect(((await (await q(`/v1/users/${users.data[0].id}`)).json()) as any).data.id).toBe(users.data[0].id);
   });
 });

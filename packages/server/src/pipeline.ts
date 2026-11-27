@@ -41,6 +41,21 @@ export function candidatesFor(c: Context, extractors: KeyExtractor[]): string[] 
       return null;
     }
   };
+  /**
+   * OAuth clients form-urlencode the client id and secret before putting them in Basic (RFC 6749 section 2.3.1), so
+   * openid-client and Auth.js send `lk%5Fsecret%5F...`. Sandbox keys never contain `%` or `+`, so the decoded form is
+   * tried as well.
+   */
+  const pushBoth = (v: string) => {
+    out.push(v);
+    let d = v;
+    try {
+      d = decodeURIComponent(v.replace(/\+/g, "%20"));
+    } catch {
+      /* not encoded */
+    }
+    if (d !== v) out.push(d);
+  };
   for (const e of extractors) {
     switch (e.kind) {
       case "bearer": {
@@ -50,12 +65,12 @@ export function candidatesFor(c: Context, extractors: KeyExtractor[]): string[] 
       }
       case "basic-user": {
         const b = basic();
-        if (b?.user) out.push(b.user);
+        if (b?.user) pushBoth(b.user);
         break;
       }
       case "basic-pass": {
         const b = basic();
-        if (b?.pass) out.push(b.pass);
+        if (b?.pass) pushBoth(b.pass);
         break;
       }
       case "raw-authorization":
@@ -73,6 +88,21 @@ export function candidatesFor(c: Context, extractors: KeyExtractor[]): string[] 
       case "query": {
         const v = new URL(c.req.url).searchParams.get(e.name);
         if (v) out.push(v);
+        break;
+      }
+      case "aws-sigv4": {
+        const m = /^AWS4-HMAC-SHA256\s+(?:.*?[\s,])?Credential=([^/,\s]+)\//i.exec(auth);
+        if (m) out.push(m[1]!);
+        else {
+          const q = new URL(c.req.url).searchParams.get("X-Amz-Credential");
+          const id = q?.split("/")[0];
+          if (id) out.push(id);
+        }
+        break;
+      }
+      case "digest-user": {
+        const m = /^Digest\s+(?:.*?[\s,])?username="([^"]+)"/i.exec(auth);
+        if (m) out.push(m[1]!);
         break;
       }
     }
@@ -138,7 +168,11 @@ export function mountFakes(app: Hono, core: Core) {
       const ctype = c.req.header("content-type") ?? "";
       if (openBody && openBody.length) {
         try {
-          form = ctype.includes("json") ? JSON.parse(openBody.toString("utf8")) : Object.fromEntries(new URLSearchParams(openBody.toString("utf8")));
+          if (/multipart\/form-data/i.test(ctype)) {
+            // A browser form upload (an S3 presigned POST): only its text fields, never the file.
+            const fd = await new Response(new Uint8Array(openBody), { headers: { "content-type": ctype } }).formData();
+            for (const [k, v] of fd) if (typeof v === "string") form[k] = v;
+          } else form = ctype.includes("json") ? JSON.parse(openBody.toString("utf8")) : Object.fromEntries(new URLSearchParams(openBody.toString("utf8")));
         } catch {
           form = {};
         }

@@ -5,7 +5,8 @@
  *   GET  /oauth/v2/auth             our own sign-in card, plainly labelled as Lookalyke's fake (never Zoho's look)
  *   POST /oauth/v2/auth/decision    the card's form: back to redirect_uri with code, location and accounts-server
  *   POST /oauth/v2/token            authorization_code, refresh_token and client_credentials; parameters in the query
- *                                   string (as Zoho's docs show) or in a form body
+ *                                   string (as Zoho's docs show) or in a form body. Errors are named as in the tables of
+ *                                   Zoho's accounts docs (zoho.com/accounts/protocol/oauth/web-apps/access-token.html)
  *   POST /oauth/v2/token/revoke     revoke a refresh or access token
  *
  * The client secret is the sandbox's secret key. The client id is not checked (Connect shows none): any id works, and
@@ -138,8 +139,11 @@ export function oauthRoutes(app: FakeApp) {
     const lk = lkOf<ZohoState>(c);
     const s = st(lk);
     const p = await params(c);
-    if (!p.client_id || !p.client_secret || !same(p.client_secret, lk.sandbox.secretKey))
-      return tokenError(lk, "invalid_client", "Zoho's client_secret is the sandbox's secret key (Connect shows it), and client_id has to be sent too.", "Zoho turned down a token request: the client id or secret was wrong");
+    // Zoho: invalid_client is "the parameter client_id is missing or its value is invalid"; invalid_client_secret is "the
+    // parameter client_secret is missing or its value is invalid".
+    if (!p.client_id) return tokenError(lk, "invalid_client", "The token request has to carry a client_id (any value works here).", "Zoho turned down a token request: no client_id was sent");
+    if (!p.client_secret || !same(p.client_secret, lk.sandbox.secretKey))
+      return tokenError(lk, "invalid_client_secret", "Zoho's client_secret is the sandbox's secret key (Connect shows it).", "Zoho turned down a token request: the client secret was wrong");
 
     const now = lk.now();
     const answer = (access: string, scope: string, refresh?: string) =>
@@ -150,7 +154,9 @@ export function oauthRoutes(app: FakeApp) {
         const rec = s.oauth.codes[p.code ?? ""];
         if (!rec || rec.used || rec.issuedAt + CODE_MS < now)
           return tokenError(lk, "invalid_code", rec?.used ? "That code was already used. A code works once." : rec ? "That code expired (Zoho's last two minutes)." : "That code was not issued by this sandbox's sign-in page.", "Zoho turned down a token request: the code was not valid");
-        if (p.redirect_uri && p.redirect_uri !== rec.redirectUri) return tokenError(lk, "invalid_redirect_uri", "The redirect_uri has to be the same one the sign-in link used.", "Zoho turned down a token request: redirect_uri did not match the sign-in link");
+        // Zoho: invalid_redirect_uri is "the parameter redirect_uri is either missing or the entered URI doesn't match".
+        if (!p.redirect_uri || p.redirect_uri !== rec.redirectUri)
+          return tokenError(lk, "invalid_redirect_uri", p.redirect_uri ? "The redirect_uri has to be the same one the sign-in link used." : "The token request needs redirect_uri, the same one the sign-in link used.", p.redirect_uri ? "Zoho turned down a token request: redirect_uri did not match the sign-in link" : "Zoho turned down a token request: no redirect_uri was sent");
         rec.used = true;
         let refresh: string | undefined;
         if (rec.offline) {
@@ -181,7 +187,9 @@ export function oauthRoutes(app: FakeApp) {
         return answer(access, scope);
       }
       default:
-        return tokenError(lk, "invalid_request", "Zoho supports grant_type authorization_code, refresh_token and client_credentials.", `Zoho turned down a token request: grant_type ${p.grant_type || "(none)"} is not supported`);
+        // Zoho files a grant_type it does not know under invalid_client ("the value of the parameter grant_type is invalid"),
+        // and a missing one under a plain "400 Bad Request" whose body it does not describe (this fake's says invalid_request).
+        return tokenError(lk, p.grant_type ? "invalid_client" : "invalid_request", "Zoho supports grant_type authorization_code, refresh_token and client_credentials.", `Zoho turned down a token request: grant_type ${p.grant_type || "(none)"} is not supported`);
     }
   });
 

@@ -1,9 +1,10 @@
-import { AuthenticationLinearError, LinearClient } from "@linear/sdk";
+import { AuthenticationLinearError, InvalidInputLinearError, LinearClient } from "@linear/sdk";
+import { LinearWebhookClient } from "@linear/sdk/webhooks";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { lkClientId } from "../../src/apps/kit.js";
 import { operationOf } from "../../src/apps/linear/describe.js";
 import linearApp from "../../src/apps/linear/index.js";
@@ -51,7 +52,8 @@ describe("Linear: keys and reads", () => {
     const teams = await client.teams();
     expect(teams.nodes.map((t) => t.key)).toEqual(["ENG"]);
     expect(sentences()).toContain("Looked up the signed-in Linear user Admin User");
-    expect(sentences()).toContain("Listed 1 Linear team");
+    // a newer SDK asks for team fields this fake doesn't have, and the sentence then says what was left out
+    expect(sentences().some((s) => s.startsWith("Listed 1 Linear team"))).toBe(true);
   });
 
   it("accepts the key raw (a personal API key) or as a Bearer token", async () => {
@@ -101,9 +103,103 @@ describe("Linear: writes", () => {
     const malformed = await gql("{ nope }");
     expect(malformed.status).toBe(400);
     expect(malformed.json.errors[0].extensions).toMatchObject({ code: "GRAPHQL_VALIDATION_FAILED" });
+    // a document that does not parse has its own code, as api.linear.app answers it
+    const unparsable = await gql("{ viewer { id } ");
+    expect(unparsable.status).toBe(400);
+    expect(unparsable.json.errors[0].extensions).toMatchObject({ code: "GRAPHQL_PARSE_FAILED", type: "graphql error" });
+  });
+
+  it("reading one record that is not there is an error with data null (Linear's schema makes it non-null), and the SDK raises", async () => {
     const missing = await gql('{ issue(id: "ZZZ-9") { id } }');
-    expect(missing.json.data.issue).toBeNull();
-    expect(sentences()[0]).toBe("Looked for a Linear issue and found nothing");
+    expect(missing.status).toBe(200);
+    expect(missing.json.data).toBeNull();
+    expect(missing.json.errors[0]).toMatchObject({ path: ["issue"], extensions: { type: "invalid input", userError: true, userPresentableMessage: "Could not find referenced Issue." } });
+    expect(sentences()[0]).toBe("Couldn't read an issue: Could not find referenced Issue. (Linear reported an error)");
+    const client = new LinearClient({ apiKey: key(), apiUrl: `${base()}/graphql` });
+    await expect(client.team("NOPE")).rejects.toBeInstanceOf(InvalidInputLinearError);
+  });
+
+  it("GET /graphql is refused the way api.linear.app refuses it (Apollo's CSRF check)", async () => {
+    const r = await fetch(`${base()}/graphql?query=${encodeURIComponent("{ viewer { id } }")}`, { headers: { authorization: key() } });
+    expect(r.status).toBe(400);
+    const j = (await r.json()) as any;
+    expect(j.errors[0].extensions).toMatchObject({ code: "BAD_REQUEST", type: "graphql error" });
+    expect(j.errors[0].message).toContain("Cross-Site Request Forgery");
+  });
+});
+
+describe("Linear: @linear/sdk's typed calls (what this fake doesn't have is left out of the request)", () => {
+  const sdk = () => new LinearClient({ apiKey: key(), apiUrl: `${base()}/graphql` });
+
+  it("issues: list, read one, create and read back, a team's issues", async () => {
+    const client = sdk();
+    const all = await client.issues({ first: 10 });
+    expect(all.nodes.map((i) => i.identifier)).toContain("ENG-1");
+    // Activity says what was asked for and not answered
+    expect(sentences()[0]).toMatch(/^Listed \d+ Linear issues?\. Left out \d+ things this fake doesn't have: .*Issue\.\w+/);
+    const one = await client.issue("ENG-1");
+    expect(one).toMatchObject({ identifier: "ENG-1", title: "Ship Linear emulator", priorityLabel: "Medium" });
+    expect((await one.state)?.name).toBe("Todo");
+    expect((await one.team)?.key).toBe("ENG");
+    const made = await client.createIssue({ teamId: "ENG", title: "Made with the SDK", priority: 2 });
+    expect(made.success).toBe(true);
+    expect((await made.issue)?.title).toBe("Made with the SDK");
+    const team = await client.team("ENG");
+    expect((await team.issues()).nodes.map((i) => i.title)).toContain("Made with the SDK");
+    expect((await client.updateIssue(one.id, { title: "Ship Linear emulator" })).success).toBe(true);
+  });
+
+  it("the workspace, people, teams and workflow states", async () => {
+    const client = sdk();
+    expect((await client.organization).urlKey).toBeTruthy();
+    const users = await client.users();
+    expect(users.nodes.map((u) => u.email)).toContain("admin@linear.local");
+    expect((await client.user(users.nodes[0]!.id)).email).toBe(users.nodes[0]!.email);
+    expect((await client.teams()).nodes.map((t) => t.key)).toContain("ENG");
+    const states = await client.workflowStates();
+    expect(states.nodes.map((s) => s.name)).toContain("Todo");
+    expect((await client.workflowState(states.nodes[0]!.id)).name).toBe(states.nodes[0]!.name);
+  });
+
+  it("comments, labels, projects and cycles", async () => {
+    const client = sdk();
+    const said = await client.createComment({ issueId: "ENG-1", body: "From the SDK" });
+    const comment = await said.comment;
+    expect(comment?.body).toBe("From the SDK");
+    expect((await client.comments()).nodes.map((c) => c.body)).toContain("From the SDK");
+    expect((await client.comment({ id: comment!.id })).body).toBe("From the SDK");
+    const labels = await client.issueLabels();
+    expect(labels.nodes.map((l) => l.name)).toContain("Bug");
+    expect((await client.issueLabel(labels.nodes[0]!.id)).name).toBe(labels.nodes[0]!.name);
+    expect((await client.projects()).nodes.length).toBeGreaterThan(0);
+    expect((await client.cycles()).nodes.length).toBeGreaterThan(0);
+  });
+
+  it("webhooks: create, list, read, delete", async () => {
+    const client = sdk();
+    const made = await client.createWebhook({ url: "http://127.0.0.1:9/sdk", resourceTypes: ["Issue"], allPublicTeams: true });
+    const hook = await made.webhook;
+    expect(hook?.secret).toMatch(/^lin_wh_/);
+    expect((await client.webhooks()).nodes.map((w) => w.url)).toContain("http://127.0.0.1:9/sdk");
+    expect((await client.webhook(hook!.id)).enabled).toBe(true);
+    expect((await client.deleteWebhook(hook!.id)).success).toBe(true);
+  });
+
+  it("a field this fake doesn't have is left out and named in Activity; one that doesn't exist at the top is still refused", async () => {
+    const r = await gql('{ issue(id: "ENG-1") { id title botActor { id name } trashed } }');
+    expect(r.status).toBe(200);
+    expect(r.json.data.issue).toEqual({ id: expect.any(String), title: "Ship Linear emulator" });
+    expect(sentences()[0]).toBe("Read Linear issue \u201cShip Linear emulator\u201d. Left out 2 things this fake doesn't have: Issue.botActor, Issue.trashed");
+    // an argument and an input field it doesn't have
+    const listed = await gql("query($sort: [IssueSortInput!]) { issues(first: 1, includeArchived: true, sort: $sort) { nodes { id } } }", { sort: [] });
+    expect(listed.json.data.issues.nodes).toHaveLength(1);
+    expect(sentences()[0]).toContain("Query.issues(includeArchived:)");
+    expect(sentences()[0]).toContain("Query.issues(sort:)");
+    const typo = await gql("{ isues { nodes { id } } }");
+    expect(typo.status).toBe(400);
+    expect(typo.json.errors[0].extensions).toMatchObject({ code: "GRAPHQL_VALIDATION_FAILED" });
+    const client = sdk();
+    await expect(client.searchIssues("ship")).rejects.toMatchObject({ status: 400 });
   });
 });
 
@@ -121,7 +217,8 @@ describe("Linear: errors", () => {
     try {
       const r = await gql("{ viewer { id } }");
       expect(r.status).toBe(500);
-      expect(r.json.errors[0].extensions).toMatchObject({ code: "INTERNAL_SERVER_ERROR", type: "internal server error" });
+      // "internal error" is the type @linear/sdk maps to its InternalLinearError
+      expect(r.json.errors[0].extensions).toMatchObject({ code: "INTERNAL_SERVER_ERROR", type: "internal error" });
       srv.core.setBehavior(srv.sandbox.id, "linear", { mode: "errors", errorStatus: 429 });
       const limited = await gql("{ viewer { id } }");
       expect(limited.status).toBe(429);
@@ -223,6 +320,75 @@ describe("Linear: webhooks", () => {
     expect(row.sentence).toMatch(/Didn't send Issue\.create: 169\.254\.169\.254 isn't on the allowed list/);
   });
 
+  it("webhookCreate needs resourceTypes, and a teamId unless allPublicTeams is true, as Linear's schema says", async () => {
+    const noTypes = await gql(HOOK, { input: { url: "http://127.0.0.1:9/x", allPublicTeams: true } });
+    expect(noTypes.status).toBe(400);
+    expect(noTypes.json.errors[0]).toMatchObject({ message: expect.stringContaining("WebhookCreateInput.resourceTypes"), extensions: { code: "GRAPHQL_VALIDATION_FAILED" } });
+    const noTeam = await gql(HOOK, { input: { url: "http://127.0.0.1:9/x", resourceTypes: ["Issue"] } });
+    expect(noTeam.status).toBe(200);
+    expect(noTeam.json.errors[0].message).toMatch(/teamId unless allPublicTeams/);
+    expect((await gql("{ webhooks { nodes { id } } }")).json.data.webhooks.nodes).toHaveLength(0);
+  });
+
+  it("payloads carry what Linear's webhook payload types require: the actor's type and url, an issue's number and team, a comment's url", async () => {
+    const rx = await receiver();
+    try {
+      await gql(HOOK, { input: { url: `${rx.url}/full`, allPublicTeams: true, resourceTypes: ["Issue", "Comment", "IssueLabel"], secret: "s" } });
+      const made = await create("Every required field", { priority: 1 });
+      const id = made.json.data.issueCreate.issue.id as string;
+      const issue = JSON.parse((await waitFor(() => rx.hits.find((h) => h.headers["linear-event"] === "Issue"))).body);
+      expect(issue.actor).toEqual({ id: expect.any(String), name: "Admin User", email: "admin@linear.local", url: expect.stringContaining("/profiles/"), type: "user" });
+      expect(issue.data).toMatchObject({ number: expect.any(Number), priorityLabel: "Urgent", sortOrder: expect.any(Number), prioritySortOrder: expect.any(Number), previousIdentifiers: [], reactionData: [], subscriberIds: expect.any(Array), labelIds: [], labels: [], creatorId: issue.actor.id, team: { id: issue.data.teamId, key: "ENG", name: "Engineering" } });
+      expect(issue.data.identifier).toBe(`ENG-${issue.data.number}`);
+      await gql("mutation($input: CommentCreateInput!) { commentCreate(input: $input) { success } }", { input: { issueId: id, body: "On it." } });
+      const comment = JSON.parse((await waitFor(() => rx.hits.find((h) => h.headers["linear-event"] === "Comment"))).body);
+      expect(comment.data).toMatchObject({ body: "On it.", reactionData: [], issueId: id, issue: { id, title: "Every required field", team: { key: "ENG" } }, user: { email: "admin@linear.local" } });
+      expect(comment.url).toBe(`${issue.url}#comment-${comment.data.id}`);
+      await gql('mutation { issueLabelCreate(input: { name: "Needs a look" }) { success } }');
+      const label = JSON.parse((await waitFor(() => rx.hits.find((h) => h.headers["linear-event"] === "IssueLabel"))).body);
+      expect(label.data).toMatchObject({ name: "Needs a look", isGroup: false });
+      // Linear documents create, update and remove: archiving is an update of archivedAt
+      await gql("mutation($id: String!) { issueArchive(id: $id) { success } }", { id });
+      const archived = JSON.parse((await waitFor(() => rx.hits.find((h) => h.headers["linear-event"] === "Issue" && JSON.parse(h.body).data.archivedAt))).body);
+      expect(archived).toMatchObject({ action: "update", updatedFrom: { archivedAt: null } });
+    } finally {
+      await rx.close();
+    }
+  });
+
+  it("every try carries the time it is sent, so Send again a minute later still passes the SDK's check", async () => {
+    const rx = await receiver();
+    try {
+      await gql(HOOK, { input: { url: `${rx.url}/again`, allPublicTeams: true, resourceTypes: ["Issue"], secret: "again" } });
+      await create("Sent twice");
+      const first = await waitFor(() => rx.hits[0]);
+      const hook = new LinearWebhookClient("again");
+      expect(hook.parseData(Buffer.from(first.body), String(first.headers["linear-signature"]), String(first.headers["linear-timestamp"]))).toMatchObject({ type: "Issue", action: "create" });
+      const delivery = srv.core.store.listDeliveries(srv.sandbox.id, { limit: 50 }).find((d) => d.url === `${rx.url}/again`)!;
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 61_000 });
+      try {
+        await srv.core.engine.resend(delivery.id);
+        const second = rx.hits[1]!;
+        expect(JSON.parse(second.body).webhookTimestamp).toBeGreaterThan(JSON.parse(first.body).webhookTimestamp + 60_000);
+        expect(second.headers["linear-timestamp"]).toBe(String(JSON.parse(second.body).webhookTimestamp));
+        expect(second.headers["linear-signature"]).toBe(hex("again", second.body));
+        expect(second.headers["linear-delivery"]).toBe(first.headers["linear-delivery"]);
+        // the first body, a minute on, is refused; the one just sent is accepted
+        expect(() => hook.parseData(Buffer.from(first.body), String(first.headers["linear-signature"]), String(first.headers["linear-timestamp"]))).toThrow(/timestamp/);
+        expect(hook.parseData(Buffer.from(second.body), String(second.headers["linear-signature"]), String(second.headers["linear-timestamp"]))).toMatchObject({ type: "Issue" });
+      } finally {
+        vi.useRealTimers();
+      }
+    } finally {
+      await rx.close();
+    }
+  });
+
+  it("restamp leaves a body without a webhookTimestamp alone", () => {
+    expect(linearApp.restamp!({ body: '{"a":1}', payload: { a: 1 }, contentType: "application/json", event: "x", attempt: 2, nowMs: 5 })).toBe('{"a":1}');
+    expect(JSON.parse(linearApp.restamp!({ body: "{}", payload: { type: "Issue", webhookTimestamp: 1 }, contentType: "application/json", event: "Issue.create", attempt: 2, nowMs: 5 }))).toEqual({ type: "Issue", webhookTimestamp: 5 });
+  });
+
   it("signs exactly like Linear (the app's own sign function)", () => {
     const out = linearApp.sign!({ secret: "k", url: "http://x", body: '{"a":1}', payload: { webhookTimestamp: 1700000000000 }, contentType: "application/json", event: "Comment.create", deliveryId: "whd_1", timestamp: 1 });
     expect(out["Linear-Event"]).toBe("Comment");
@@ -269,6 +435,12 @@ describe("Linear: OAuth", () => {
     return loc.searchParams.get("code")!;
   }
 
+  async function exchange(c: string) {
+    const tok = await fetch(`${base()}/oauth/token`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ grant_type: "authorization_code", code: c, redirect_uri: redirect, client_id: clientId(), client_secret: key() }) });
+    expect(tok.status).toBe(200);
+    return (await tok.json()) as { access_token: string; refresh_token: string };
+  }
+
   it("the sign-in page is plainly labelled as Lookalyke's fake and lists the sandbox's people", async () => {
     const r = await authorize();
     expect(r.status).toBe(200);
@@ -295,7 +467,8 @@ describe("Linear: OAuth", () => {
     });
     expect(tok.status).toBe(200);
     const t = (await tok.json()) as any;
-    expect(t).toMatchObject({ token_type: "Bearer", scope: "read write" });
+    // Linear's access tokens last 24 hours
+    expect(t).toMatchObject({ token_type: "Bearer", scope: "read write", expires_in: 86399 });
     expect(t.access_token).toMatch(/^lkt_main_/);
     expect(t.refresh_token).toMatch(/^lkt_main_/);
     const me = await new LinearClient({ accessToken: t.access_token, apiUrl: `${base()}/graphql` }).viewer;
@@ -336,7 +509,60 @@ describe("Linear: OAuth", () => {
       body: new URLSearchParams({ grant_type: "authorization_code", code: pkceCode, redirect_uri: redirect, client_id: clientId(), code_verifier: verifier }),
     });
     expect(pkce.status).toBe(200);
-    expect(((await pkce.json()) as any).access_token).toMatch(/^lkt_main_/);
+    const first = (await pkce.json()) as any;
+    expect(first.access_token).toMatch(/^lkt_main_/);
+    // "client_secret is also optional for PKCE-generated tokens": refresh without it, twice (the new token keeps the right)
+    const refresh = (refresh_token: string) => fetch(`${base()}/oauth/token`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ grant_type: "refresh_token", refresh_token, client_id: clientId() }) });
+    const again = await refresh(first.refresh_token);
+    expect(again.status).toBe(200);
+    const second = (await again.json()) as any;
+    expect((await refresh(second.refresh_token)).status).toBe(200);
+  });
+
+  it("a token that did not come from a PKCE exchange cannot be refreshed without the secret", async () => {
+    const tok = await exchange(await code("dana@example.com"));
+    const bad = await fetch(`${base()}/oauth/token`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: tok.refresh_token, client_id: clientId() }) });
+    expect(bad.status).toBe(400);
+    expect(await bad.json()).toMatchObject({ error: "invalid_client" });
+  });
+
+  it("the token endpoint answers like api.linear.app: a form only, 400 invalid_client, no client_credentials", async () => {
+    const asJson = await fetch(`${base()}/oauth/token`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ grant_type: "authorization_code", code: "x", client_id: clientId(), client_secret: key(), redirect_uri: redirect }) });
+    expect(asJson.status).toBe(400);
+    expect(await asJson.json()).toEqual({ error: "invalid_request", error_description: "Invalid request: content must be application/x-www-form-urlencoded" });
+    const form = (fields: Record<string, string>) => fetch(`${base()}/oauth/token`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(fields) });
+    const stranger = await form({ grant_type: "authorization_code", code: "x", client_id: "nope", client_secret: "nope", redirect_uri: redirect });
+    expect(stranger.status).toBe(400);
+    expect(await stranger.json()).toMatchObject({ error: "invalid_client", error_description: expect.stringMatching(/^Invalid client: client is invalid/) });
+    const app = await form({ grant_type: "client_credentials", scope: "read", client_id: clientId(), client_secret: key() });
+    expect(app.status).toBe(400);
+    expect(await app.json()).toEqual({ error: "Error", error_description: "Client does not support the client_credentials grant type" });
+  });
+
+  it("revokes a token named in the form or as the Bearer token, and answers 401 for one it does not know", async () => {
+    const viewer = (token: string) => gql("{ viewer { email } }", undefined, `Bearer ${token}`);
+    const revoke = (init: RequestInit) => fetch(`${base()}/oauth/revoke`, { method: "POST", ...init });
+    const a = await exchange(await code("dana@example.com"));
+    expect((await viewer(a.access_token)).status).toBe(200);
+    // the documented way: the token as the form field, nothing else
+    expect((await revoke({ headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ token: a.access_token }) })).status).toBe(200);
+    expect((await viewer(a.access_token)).status).toBe(401);
+    expect(sentences()).toContain("Revoked a Linear token");
+    // the older way: the token as the Bearer token
+    const b = await exchange(await code("dana@example.com"));
+    expect((await revoke({ headers: { authorization: `Bearer ${b.access_token}` } })).status).toBe(200);
+    expect((await viewer(b.access_token)).status).toBe(401);
+    // a refresh token can be revoked too
+    expect((await revoke({ headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ token: b.refresh_token, token_type_hint: "refresh_token" }) })).status).toBe(200);
+    const unknown = await revoke({ headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ token: "nope" }) });
+    expect(unknown.status).toBe(401);
+    expect(await unknown.json()).toEqual({ error: "Token not found" });
+    const ours = await revoke({ headers: { "content-type": "application/x-www-form-urlencoded", authorization: key() }, body: new URLSearchParams({ token: "lkt_main_000000000000000000000000000000" }) });
+    expect(ours.status).toBe(401);
+    expect(await ours.json()).toEqual({ error: "Token not found" });
+    const none = await revoke({});
+    expect(none.status).toBe(401);
+    expect(((await none.json()) as any).error).toMatch(/^Unable to read token/);
   });
 
   it("refuses a wrong client secret", async () => {
@@ -346,8 +572,9 @@ describe("Linear: OAuth", () => {
       headers: { "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ grant_type: "authorization_code", code: c, redirect_uri: redirect, client_id: clientId(), client_secret: "nope" }),
     });
-    expect(bad.status).toBe(401);
-    expect(await bad.json()).toMatchObject({ error: "invalid_client" });
+    // HTTP 400 and Linear's words, as api.linear.app answers a client it does not know
+    expect(bad.status).toBe(400);
+    expect(await bad.json()).toMatchObject({ error: "invalid_client", error_description: expect.stringMatching(/^Invalid client: client is invalid/) });
   });
 
   it("refuses a redirect address that is not an address", async () => {

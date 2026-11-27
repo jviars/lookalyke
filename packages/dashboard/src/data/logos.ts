@@ -1,11 +1,12 @@
 /**
- * Real logos come from Simple Icons (CC0-1.0, v16.38.1). Twilio and OpenAI
- * asked Simple Icons to remove theirs; Quo, fal, ABC Supply and Lob were never
- * in it. Those use letter badges (see catalog.ts). Trademarks stay with their
- * owners.
+ * Real logos come from Simple Icons (CC0-1.0, v16.38.1). Simple Icons no longer
+ * carries Twilio, OpenAI, Slack, Microsoft or AWS, and Quo, fal, ABC Supply and
+ * Lob were never in it: those use each company's own vector (brandLogos.ts).
+ * Trademarks stay with their owners.
  */
 import {
   siAnthropic,
+  siApple,
   siClerk,
   siCloudflare,
   siGithub,
@@ -18,6 +19,8 @@ import {
   siLinear,
   siMailgun,
   siMeta,
+  siMongodb,
+  siOkta,
   siPaypal,
   siQuickbooks,
   siResend,
@@ -48,4 +51,7 @@ export const LOGOS: Record<string, { path: string; hex: string }> = {
   gcalendar: siGooglecalendar,
   gdrive: siGoogledrive,
   gmaps: siGooglemaps,
+  apple: siApple,
+  okta: siOkta,
+  mongodb: siMongodb,
 };

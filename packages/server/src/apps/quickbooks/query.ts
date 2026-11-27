@@ -9,6 +9,10 @@
  * with the operators = < > <= >= like in. Keywords and entity names are case-insensitive, strings are in single quotes
  * (a quote inside one is written \' ), and `%` is the wildcard for `like`. Like QuickBooks, a query for records that can
  * be made inactive (customers, items, accounts) leaves the inactive ones out unless the query says something about Active.
+ * `CURRENT_DATE` stands for today (Intuit's own example: `TxnDate <= CURRENT_DATE`), and `Id` takes only = and in.
+ *
+ * Faults follow Intuit's error table (docs/develop/troubleshooting/error-codes): 4000 for a query that cannot be parsed and
+ * 4001 for one that parses but is not valid, each with the table's general Message and the specific reason in Detail.
  */
 import { DATA_LINK, QbFault } from "./state.js";
 
@@ -42,11 +46,15 @@ export const parseError = (tok: Tok | undefined, sql: string) => {
   const shown = tok ? tok.v : "<EOF>";
   const col = (tok?.pos ?? sql.length) + 1;
   return new QbFault(400, "ValidationFault", [
-    { Message: `QueryParserError: Encountered " ${tok?.t === "str" ? "<STRING>" : tok ? "<ID>" : "<EOF>"} "${shown} "" at line 1, column ${col}.\nWas expecting one of:\n    <EOF> \n    "where" ...\n    "orderby" ...\n    "startposition" ...\n    "maxresults" ...`, Detail: "", code: "4000" },
+    {
+      Message: "The query cannot be parsed, refer to detailed message for reasons",
+      Detail: `QueryParserError: Encountered " ${tok?.t === "str" ? "<STRING>" : tok ? "<ID>" : "<EOF>"} "${shown} "" at line 1, column ${col}.\nWas expecting one of:\n    <EOF> \n    "where" ...\n    "orderby" ...\n    "startposition" ...\n    "maxresults" ...`,
+      code: "4000",
+    },
   ], QUERY_WHY);
 };
 
-const validationError = (message: string) => new QbFault(400, "ValidationFault", [{ Message: `QueryValidationError: ${message}`, Detail: "", code: "4000" }], QUERY_WHY);
+const validationError = (message: string) => new QbFault(400, "ValidationFault", [{ Message: "The query is invalid", Detail: `QueryValidationError: ${message}`, code: "4001" }], QUERY_WHY);
 
 function tokenize(sql: string): Tok[] {
   const out: Tok[] = [];
@@ -114,7 +122,8 @@ function tokenize(sql: string): Tok[] {
   return out;
 }
 
-export function parseQuery(sql: string): ParsedQuery {
+/** `today` is what CURRENT_DATE stands for: the date in the company's time zone, as 2024-05-01. */
+export function parseQuery(sql: string, today = new Date().toISOString().slice(0, 10)): ParsedQuery {
   const toks = tokenize(sql.trim().replace(/;+\s*$/, ""));
   let p = 0;
   const peek = () => toks[p];
@@ -136,6 +145,7 @@ export function parseQuery(sql: string): ParsedQuery {
     if (t.t === "str") return t.v;
     if (t.t === "num") return Number(t.v);
     if (t.t === "id" && (t.v.toLowerCase() === "true" || t.v.toLowerCase() === "false")) return t.v.toLowerCase() === "true";
+    if (t.t === "id" && t.v.toLowerCase() === "current_date") return today;
     throw parseError(t, sql);
   };
 
@@ -328,10 +338,21 @@ const KNOWN: Record<string, string[]> = {
   Customer: ["Id", "SyncToken", "MetaData", "DisplayName", "GivenName", "MiddleName", "FamilyName", "Title", "Suffix", "CompanyName", "FullyQualifiedName", "PrintOnCheckName", "Active", "Balance", "BalanceWithJobs", "Job", "ParentRef", "Taxable", "Notes", "PrimaryEmailAddr", "PrimaryPhone", "Mobile", "Fax", "AlternatePhone", "WebAddr", "BillAddr", "ShipAddr", "BillWithParent", "PreferredDeliveryMethod", "ResaleNum", "SalesTermRef", "PaymentMethodRef", "CurrencyRef", "OpenBalanceDate", "IsProject", "TaxExemptionReasonId", "DefaultTaxCodeRef", "CustomerTypeRef", "ContactName"],
   Item: ["Id", "SyncToken", "MetaData", "Name", "Description", "Active", "FullyQualifiedName", "Taxable", "UnitPrice", "Type", "IncomeAccountRef", "ExpenseAccountRef", "AssetAccountRef", "PurchaseDesc", "PurchaseCost", "TrackQtyOnHand", "QtyOnHand", "InvStartDate", "Sku", "SubItem", "ParentRef", "Level", "SalesTaxIncluded", "PurchaseTaxIncluded", "SalesTaxCodeRef", "PurchaseTaxCodeRef"],
   Account: ["Id", "SyncToken", "MetaData", "Name", "SubAccount", "ParentRef", "FullyQualifiedName", "Active", "Classification", "AccountType", "AccountSubType", "AcctNum", "CurrentBalance", "CurrentBalanceWithSubAccounts", "CurrencyRef", "Description", "TaxCodeRef"],
-  Invoice: ["Id", "SyncToken", "MetaData", "DocNumber", "TxnDate", "DueDate", "CustomerRef", "TotalAmt", "Balance", "Deposit", "EmailStatus", "PrintStatus", "BillEmail", "BillEmailCc", "BillEmailBcc", "BillAddr", "ShipAddr", "ShipDate", "TrackingNum", "SalesTermRef", "PrivateNote", "CustomerMemo", "Line", "LinkedTxn", "TxnTaxDetail", "ApplyTaxAfterDiscount", "CurrencyRef", "ExchangeRate", "ClassRef", "DepartmentRef", "ShipMethodRef", "AllowIPNPayment", "AllowOnlinePayment", "AllowOnlineCreditCardPayment", "AllowOnlineACHPayment", "HomeBalance", "TxnSource", "TaxExemptionRef", "DeliveryInfo", "InvoiceLink"],
+  Invoice: ["Id", "SyncToken", "MetaData", "DocNumber", "TxnDate", "DueDate", "CustomerRef", "TotalAmt", "Balance", "Deposit", "EmailStatus", "PrintStatus", "BillEmail", "BillEmailCc", "BillEmailBcc", "BillAddr", "ShipAddr", "ShipDate", "TrackingNum", "SalesTermRef", "PrivateNote", "CustomerMemo", "Line", "LinkedTxn", "TxnTaxDetail", "ApplyTaxAfterDiscount", "CurrencyRef", "ExchangeRate", "ClassRef", "DepartmentRef", "ShipMethodRef", "AllowIPNPayment", "AllowOnlinePayment", "AllowOnlineCreditCardPayment", "AllowOnlineACHPayment", "AllowOnlinePayPalPayment", "AllowOnlineAffirmPayment", "HomeBalance", "TxnSource", "TaxExemptionRef", "DeliveryInfo", "InvoiceLink"],
   Payment: ["Id", "SyncToken", "MetaData", "TxnDate", "CustomerRef", "TotalAmt", "UnappliedAmt", "PaymentRefNum", "PaymentMethodRef", "DepositToAccountRef", "ProcessPayment", "PrivateNote", "Line", "LinkedTxn", "CurrencyRef", "ExchangeRate", "TxnSource", "TransactionLocationType"],
   Term: ["Id", "SyncToken", "MetaData", "Name", "Active", "Type", "DiscountPercent", "DueDays", "DiscountDays", "DayOfMonthDue", "DueNextMonthDays", "DiscountDayOfMonth"],
 };
+
+/**
+ * Intuit: "Filtering on the ID field does not support operators >, <, >=, <=, !=, and LIKE. Only = and IN are supported
+ * for the ID field." (docs/learn/explore-the-quickbooks-online-api/data-queries). Paging by `Id > '123'` is the usual way
+ * to trip over it, so it is refused here too rather than quietly answered.
+ */
+function checkIdFilters(where: Cond[]) {
+  for (const c of where) {
+    if (c.field.toLowerCase() === "id" && c.op !== "=" && c.op !== "in") throw validationError(`Operator ${c.op.toUpperCase()} is not supported for property Id. Only = and IN are supported.`);
+  }
+}
 
 function checkFields(entity: string, fields: string[]) {
   const known = KNOWN[entity];
@@ -353,12 +374,15 @@ export interface QueryEnv {
   rows(entity: string): any[] | undefined;
   /** The canonical spelling of an entity name ("customer" -> "Customer"), or undefined. */
   canonical(name: string): string | undefined;
+  /** Today in the company's time zone (2024-05-01), for CURRENT_DATE. */
+  today?: string;
 }
 
 export function runQuery(sql: string, env: QueryEnv): { QueryResponse: Record<string, unknown> } {
-  const q = parseQuery(sql);
+  const q = parseQuery(sql, env.today);
   const entity = env.canonical(q.entity);
   if (!entity) throw validationError(`Entity ${q.entity} is not supported by this query endpoint.`);
+  checkIdFilters(q.where);
   checkFields(entity, [...q.where.map((c) => c.field), ...q.order.map((o) => o.field), ...(q.select.kind === "fields" ? q.select.fields : [])]);
   const all = env.rows(entity) ?? [];
   let rows = all.filter((r) => q.where.every((c) => matches(r, c)));

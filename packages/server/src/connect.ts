@@ -6,6 +6,10 @@
  * Values are always the real ones. Masking is only ever done when drawing them.
  */
 import { deriveHex } from "./ids.js";
+import { accountId as awsAccountId, appClientId as cognitoClientId, identityPoolId as cognitoIdentityPoolId, userPoolId as cognitoPoolId } from "./apps/aws/util.js";
+import { slackClientId, slackWebhookUrl } from "./apps/slack/ids.js";
+import { microsoftClientId, microsoftTenantId } from "./apps/microsoft/ids.js";
+import { appleKeyId, appleP8, appleServicesId, appleTeamId } from "./apps/apple/keys.js";
 
 export interface ConnectSandbox {
   secretKey: string;
@@ -55,6 +59,8 @@ const F = {
 /** Twilio's code library checks that the account ID starts with AC. Derived from the public key, so it never leaks the secret. */
 const twilioSid = (s: ConnectScope) => `AC${deriveHex(s.sandbox.publicKey, 32)}`;
 const googleClientId = (s: ConnectScope) => `lookalyke-${deriveHex(s.sandbox.publicKey, 12)}.apps.googleusercontent.com`;
+const oktaClientId = (s: ConnectScope) => `0oa${deriveHex(`okta-client:${s.sandbox.publicKey}`, 17)}`;
+const atlasClientId = (s: ConnectScope) => `mdb_sa_id_${deriveHex(`atlas-sa:${s.sandbox.publicKey}`, 24)}`;
 const quickbooksRealm = (s: ConnectScope) => String(parseInt(deriveHex(s.sandbox.publicKey, 8), 16)).padEnd(16, "0").slice(0, 16);
 
 const A = "Run this from where your app runs. A good answer back means the address and key work.";
@@ -92,6 +98,7 @@ const CONNECT: Record<string, ConnectDef> = {
       F.address("Your app sends Quo calls here"),
       F.secretKey("API key", "QUO_API_KEY", "Sent as the raw Authorization header"),
       F.text("number", "Business number", { env: "QUO_PHONE_NUMBER", hint: "Your app texts from this number", value: () => "+15550100100" }),
+      F.signing("quo", "QUO_WEBHOOK_SIGNING_KEY", "Webhook signing key"),
       F.webhooks("quo", "Webhooks go to", "Customer texts arrive here"),
     ],
     tryIt: (s) => `curl ${s.appUrl}/phone-numbers \\\n  -H "Authorization: ${s.sandbox.secretKey}" \\\n  -H "Quo-Api-Version: 2026-03-30"`,
@@ -117,8 +124,8 @@ const CONNECT: Record<string, ConnectDef> = {
     tryNote: listNote("A list of models"),
   },
   anthropic: {
-    fields: [F.address("Your app's Anthropic base address", { env: "ANTHROPIC_BASE_URL" }), F.secretKey("API key", "ANTHROPIC_API_KEY", "Sent as the x-api-key header")],
-    tryIt: (s) => `curl ${s.appUrl}/v1/models \\\n  -H "x-api-key: ${s.sandbox.secretKey}" \\\n  -H "anthropic-version: 2023-06-01"`,
+    fields: [F.address("Your app's Anthropic base address", { env: "ANTHROPIC_BASE_URL" }), F.secretKey("API key", "ANTHROPIC_API_KEY", "Sent as: Authorization: Bearer \u2026 (the older x-api-key header works too)")],
+    tryIt: (s) => `curl ${s.appUrl}/v1/models \\\n  -H "Authorization: Bearer ${s.sandbox.secretKey}" \\\n  -H "anthropic-version: 2026-10-21"`,
     tryNote: listNote("A list of models"),
   },
   fal: {
@@ -142,7 +149,7 @@ const CONNECT: Record<string, ConnectDef> = {
     tryIt: bearer("/user"),
   },
   clerk: {
-    fields: [F.address("Your app sends Clerk calls here", { env: "CLERK_API_URL" }), F.secretKey("Secret key", "CLERK_SECRET_KEY"), F.publicKey("Publishable key", "CLERK_PUBLISHABLE_KEY"), F.signing("clerk", "CLERK_WEBHOOK_SECRET"), F.webhooks("clerk")],
+    fields: [F.address("Your app sends Clerk calls here", { env: "CLERK_API_URL" }), F.secretKey("Secret key", "CLERK_SECRET_KEY"), F.signing("clerk", "CLERK_WEBHOOK_SIGNING_SECRET"), F.webhooks("clerk")],
     tryIt: (s) => `curl "${s.appUrl}/v1/users?limit=1" \\\n  -H "Authorization: Bearer ${s.sandbox.secretKey}"`,
   },
   cloudflare: {
@@ -169,19 +176,99 @@ const CONNECT: Record<string, ConnectDef> = {
   },
   meta: {
     fields: [F.address("Your app's Graph API address", { env: "META_GRAPH_URL" }), F.secretKey("Access token", "META_ACCESS_TOKEN"), F.webhooks("meta")],
-    tryIt: bearer("/v19.0/me"),
+    tryIt: bearer("/v27.0/me"),
   },
   lob: {
     fields: [F.address("Your app sends Lob calls here"), F.secretKey("API key", "LOB_API_KEY"), F.webhooks("lob")],
     tryIt: (s) => `curl ${s.appUrl}/v1/addresses \\\n  -u ${s.sandbox.secretKey}:`,
   },
   "abc-supply": {
-    fields: [F.address("Your app sends ABC Supply calls here"), F.text("client-id", "Client ID", { env: "ABC_SUPPLY_CLIENT_ID", hint: "Any value works", value: (s) => s.sandbox.publicKey }), F.secretKey("Client secret", "ABC_SUPPLY_CLIENT_SECRET")],
+    fields: [F.address("Your app sends ABC Supply calls here"), F.text("client-id", "Client ID", { env: "ABC_SUPPLY_CLIENT_ID", hint: "Any value works for client credentials; the sign-in page needs this one", value: (s) => s.sandbox.publicKey }), F.secretKey("Client secret", "ABC_SUPPLY_CLIENT_SECRET"), F.signing("abc-supply", "ABC_SUPPLY_WEBHOOK_SECRET", "Webhook Authorization header"), F.webhooks("abc-supply")],
     tryIt: bearer("/api/product/v1/items/RF-30-CHAR"),
   },
   linear: {
     fields: [F.address("Your app sends Linear calls here", { env: "LINEAR_API_URL" }), F.secretKey("API key", "LINEAR_API_KEY"), F.signing("linear", "LINEAR_WEBHOOK_SECRET"), F.webhooks("linear")],
     tryIt: (s) => `curl ${s.appUrl}/graphql \\\n  -H "Authorization: ${s.sandbox.secretKey}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"query":"{ viewer { id } }"}'`,
+  },
+  aws: {
+    fields: [
+      F.address("One address for every AWS SDK client; S3 also needs forcePathStyle: true", { env: "AWS_ENDPOINT_URL" }),
+      F.text("access-key-id", "Access key ID", { env: "AWS_ACCESS_KEY_ID", hint: "The sandbox's public key; it travels with every request", value: (s) => s.sandbox.publicKey }),
+      F.secretKey("Secret access key", "AWS_SECRET_ACCESS_KEY", "Signs requests; it is never sent"),
+      F.text("region", "Region", { env: "AWS_REGION", hint: "Any region is accepted; ARNs say us-east-1", value: () => "us-east-1" }),
+      F.text("account", "Account ID", { env: "AWS_ACCOUNT_ID", value: (s) => awsAccountId(s.sandbox.publicKey) }),
+      F.text("user-pool", "Cognito user pool ID", { env: "COGNITO_USER_POOL_ID", value: (s) => cognitoPoolId(s.sandbox.publicKey) }),
+      F.text("app-client", "Cognito app client ID", { env: "COGNITO_CLIENT_ID", hint: "Safe in the browser", value: (s) => cognitoClientId(s.sandbox.publicKey) }),
+      F.text("identity-pool", "Cognito identity pool ID", { env: "COGNITO_IDENTITY_POOL_ID", value: (s) => cognitoIdentityPoolId(s.sandbox.publicKey) }),
+      F.text("issuer", "Cognito issuer", { env: "COGNITO_ISSUER", hint: "Verify Cognito tokens against this, not cognito-idp.<region>.amazonaws.com", value: (s) => `${s.appUrl}/cognito-idp/${cognitoPoolId(s.sandbox.publicKey)}` }),
+    ],
+    tryIt: (s) => `curl --aws-sigv4 "aws:amz:us-east-1:s3" \\\n  --user "${s.sandbox.publicKey}:${s.sandbox.secretKey}" \\\n  ${s.appUrl}/`,
+    tryNote: "Run this from where your app runs. curl signs the request itself with --aws-sigv4, so the secret key never leaves your machine. A list of buckets back means the address and keys work.",
+  },
+  microsoft: {
+    fields: [
+      F.address("Authority host: add /<tenant id>, or /common", { env: "AZURE_AUTHORITY_HOST" }),
+      F.text("client-id", "Client ID", { env: "AZURE_CLIENT_ID", hint: "Application (client) ID; safe in the browser", value: (s) => microsoftClientId(s.sandbox.publicKey) }),
+      F.text("client-secret", "Client secret", { env: "AZURE_CLIENT_SECRET", hint: "Server only", secret: true, value: (s) => s.sandbox.secretKey }),
+      F.text("tenant", "Tenant ID", { env: "AZURE_TENANT_ID", hint: "Directory (tenant) ID; or common, organizations, consumers", value: (s) => microsoftTenantId(s.sandbox.publicKey) }),
+      F.text("issuer", "Issuer", { env: "AUTH_MICROSOFT_ENTRA_ID_ISSUER", hint: "For OpenID Connect libraries", value: (s) => `${s.appUrl}/${microsoftTenantId(s.sandbox.publicKey)}/v2.0` }),
+      F.text("graph", "Graph address", { env: "MICROSOFT_GRAPH_URL", hint: "A Graph client's base: <this>/me", value: (s) => `${s.appUrl}/v1.0` }),
+    ],
+    tryIt: (s) => `curl ${s.appUrl}/${microsoftTenantId(s.sandbox.publicKey)}/oauth2/v2.0/token \\\n  -d client_id=${microsoftClientId(s.sandbox.publicKey)} \\\n  -d client_secret=${s.sandbox.secretKey} \\\n  -d grant_type=client_credentials \\\n  -d scope=https://graph.microsoft.com/.default`,
+    tryNote: listNote("An access token", "client secret"),
+  },
+  apple: {
+    fields: [
+      F.address("Issuer; /auth/authorize, /auth/token and /auth/keys are under it", { env: "APPLE_ISSUER" }),
+      F.text("services-id", "Services ID", { env: "APPLE_CLIENT_ID", hint: "Your client_id; safe in the browser", value: (s) => appleServicesId(s.sandbox.publicKey) }),
+      F.text("team-id", "Team ID", { env: "APPLE_TEAM_ID", value: (s) => appleTeamId(s.sandbox.publicKey) }),
+      F.text("key-id", "Key ID", { env: "APPLE_KEY_ID", value: (s) => appleKeyId(s.sandbox.publicKey) }),
+      F.text("p8", "Private key (.p8)", { env: "APPLE_PRIVATE_KEY", hint: "Sign your client_secret with this (ES256); server only", secret: true, value: (s) => appleP8(s.sandbox.secretKey) }),
+      F.webhooks("apple", "Notifications go to", "Server-to-server notifications"),
+    ],
+    tryIt: (s) => `curl ${s.appUrl}/.well-known/openid-configuration`,
+    tryNote: "Run this from where your app runs. The discovery document back means the address works. The .p8 key is checked the first time your app exchanges a code, with a client_secret it signs.",
+  },
+  okta: {
+    fields: [
+      F.address("Your app's Okta org URL (the Okta SDK's orgUrl)", { env: "OKTA_ORG_URL" }),
+      F.secretKey("API token", "OKTA_API_TOKEN", "Sent as Authorization: SSWS <token>; server only"),
+      F.text("issuer", "Issuer", { env: "OKTA_ISSUER", hint: "Sign in with Okta: the default authorization server", value: (s) => `${s.appUrl}/oauth2/default` }),
+      F.text("client-id", "Client ID", { env: "OKTA_CLIENT_ID", hint: "The Maple Ridge Jobs app; safe in the browser", value: (s) => oktaClientId(s) }),
+      F.text("client-secret", "Client secret", { env: "OKTA_CLIENT_SECRET", hint: "Server only", secret: true, value: (s) => s.sandbox.secretKey }),
+      F.signing("okta", "OKTA_EVENT_HOOK_SECRET", "Event hook Authorization header"),
+      F.webhooks("okta", "Event hooks go to"),
+    ],
+    tryIt: (s) => `curl ${s.appUrl}/api/v1/users \\\n  -H "Authorization: SSWS ${s.sandbox.secretKey}"`,
+    tryNote: listNote("A list of the org's people", "token"),
+  },
+  "mongodb-atlas": {
+    fields: [
+      F.address("Atlas Administration API base; send Accept: application/vnd.atlas.2024-08-05+json", { env: "MONGODB_ATLAS_BASE_URL" }),
+      F.text("public", "API public key", { env: "MONGODB_ATLAS_PUBLIC_KEY", hint: "The Digest username", value: (s) => s.sandbox.publicKey }),
+      F.secretKey("API private key", "MONGODB_ATLAS_PRIVATE_KEY", "The Digest password; server only"),
+      F.text("sa-client-id", "Service account client ID", { env: "MONGODB_ATLAS_CLIENT_ID", hint: "Atlas's recommended way to sign in", value: (s) => atlasClientId(s) }),
+      F.text("sa-client-secret", "Service account client secret", { env: "MONGODB_ATLAS_CLIENT_SECRET", hint: "Server only", secret: true, value: (s) => s.sandbox.secretKey }),
+      F.text("org", "Organization ID", { env: "MONGODB_ATLAS_ORG_ID", value: (s) => deriveHex(`atlas-org:${s.sandbox.publicKey}`, 24) }),
+      F.text("data-api-key", "Data API key", { env: "MONGODB_DATA_API_KEY", hint: "Only for the retired Data API (api-key header)", secret: true, value: (s) => s.sandbox.secretKey }),
+      F.signing("mongodb-atlas", "MONGODB_ATLAS_WEBHOOK_SECRET", "Alert webhook secret"),
+      F.webhooks("mongodb-atlas", "Alerts go to"),
+    ],
+    tryIt: (s) => `curl ${s.appUrl}/api/oauth/token \\\n  -u ${atlasClientId(s)}:${s.sandbox.secretKey} \\\n  -d grant_type=client_credentials`,
+    tryNote: "Run this from where your app runs. An access token back means the address and service account work. With API keys instead: curl --digest -u <public key>:<private key> -H \"Accept: application/vnd.atlas.2024-08-05+json\" <address>/api/atlas/v2/groups",
+  },
+  slack: {
+    fields: [
+      F.address("Your app sends Slack calls here (slackApiUrl)", { env: "SLACK_API_URL", suffix: "/api/" }),
+      F.secretKey("Bot token", "SLACK_BOT_TOKEN"),
+      F.signing("slack", "SLACK_SIGNING_SECRET", "Signing secret"),
+      F.text("client-id", "Client ID", { env: "SLACK_CLIENT_ID", hint: "Safe in the browser", value: (s) => slackClientId(s.sandbox.publicKey) }),
+      F.text("client-secret", "Client secret", { env: "SLACK_CLIENT_SECRET", hint: "Server only", secret: true, value: (s) => s.sandbox.secretKey }),
+      F.text("incoming-webhook", "Incoming webhook URL", { env: "SLACK_WEBHOOK_URL", hint: "A secret: posts to #jobs as the app", secret: true, value: (s) => slackWebhookUrl(s.appUrl, s.sandbox.secretKey) }),
+      F.webhooks("slack", "Webhooks go to", "Your app's Request URL: events, button clicks, modals, slash commands"),
+    ],
+    tryIt: bearer("/api/auth.test"),
+    tryNote: listNote('"ok": true', "bot token"),
   },
 };
 

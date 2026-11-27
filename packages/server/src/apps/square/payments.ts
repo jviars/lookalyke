@@ -59,10 +59,20 @@ export function createPayment(lk: Lks, body: J, opts: { silent?: boolean; at?: n
 
   const autocomplete = body.autocomplete !== false;
   const resolved = resolveSource(lk, source, { consumeSetting: !opts.silent, skipSetting: opts.silent || opts.ignoreSetting });
+  // A card on file made with the Cards API belongs to a customer. Square's reference says of customer_id: "This is
+  // required if the source_id refers to a card on file created using the Cards API." It does not say which error a
+  // missing or different customer gets, so that is not refused here: the card is charged whoever is named.
   const bad = resolved.failed ?? resolved.fromSetting;
   if (bad) {
+    // "If the issuing bank rejects the request, the status is FAILED" (docs/payments-api/take-payments/card-payments):
+    // the call answers the card's error, and the payment is still there afterwards, FAILED, with its events.
+    const failed = createFailedPayment(
+      lk,
+      { customerId: body.customer_id, amount, tip, note: body.note, reason: bad, resolved, locationId: loc.id, orderId: order?.id, referenceId: body.reference_id },
+      { silent: opts.silent, at: opts.at },
+    );
     const err = cardError(bad);
-    err.meta = { outcome: bad, fromSetting: !!resolved.fromSetting, source, amount, customer: customer ? customerName(customer) : undefined };
+    err.meta = { outcome: bad, fromSetting: !!resolved.fromSetting, source, amount, customer: customer ? customerName(customer) : undefined, paymentId: failed.id };
     throw err;
   }
 
@@ -119,7 +129,8 @@ export function createPayment(lk: Lks, body: J, opts: { silent?: boolean; at?: n
     };
     computeTotals(lk, attached);
     lk.state.orders.push(attached);
-    if (!opts.silent) emitOrder(lk, "created", attached);
+    // No order.created for this one: "This event is triggered only by the CreateOrder endpoint call." (Square's
+    // order.created reference). The order.updated that follows when the payment is attached is still sent.
     payment.order_id = attached.id;
   }
   lk.state.payments.push(payment);
@@ -192,24 +203,34 @@ export function cancelPayment(lk: Lks, p: J): J {
   return p;
 }
 
-/** A payment that Square could not complete: it is kept, FAILED, and payment.updated says so. */
-export function createFailedPayment(lk: Lks, input: { customerId?: string; amount: Money; note?: string; reason?: Parameters<typeof cardError>[0] }, opts: { silent?: boolean; at?: number } = {}): J {
-  const loc = mainLocation(lk.state);
+/**
+ * A payment that Square could not complete: it is kept, FAILED, and payment.updated says so. Used by the trigger and
+ * the seed, and by CreatePayment itself when the card fails (which passes the card and the rest of the request).
+ */
+export function createFailedPayment(
+  lk: Lks,
+  input: { customerId?: string; amount: Money; tip?: Money; note?: string; reason?: Parameters<typeof cardError>[0]; resolved?: Resolved; locationId?: string; orderId?: string; referenceId?: string },
+  opts: { silent?: boolean; at?: number } = {},
+): J {
+  const loc = (input.locationId ? lk.state.locations.find((l) => l.id === input.locationId) : undefined) ?? mainLocation(lk.state);
   const now = opts.at ?? lk.now();
   const reason = input.reason ?? "declined";
   const err = cardError(reason).errors[0]!;
   const id = mixedId(29);
-  const r = resolveSource(lk, "cnon:card-nonce-ok", { skipSetting: true });
+  const r = input.resolved ?? resolveSource(lk, "cnon:card-nonce-ok", { skipSetting: true });
   const payment: J = compact({
     id,
     created_at: iso(now),
     updated_at: iso(now),
     amount_money: input.amount,
-    total_money: clone(input.amount),
+    tip_money: input.tip,
+    total_money: money(input.amount.amount + (input.tip?.amount ?? 0), input.amount.currency),
     status: "PENDING",
     source_type: "CARD",
     card_details: { ...cardDetails(loc, r, false, now), status: "AUTHORIZED" },
     location_id: loc.id,
+    order_id: input.orderId,
+    reference_id: input.referenceId,
     customer_id: input.customerId,
     note: input.note,
     receipt_number: id.slice(0, 4),
@@ -340,7 +361,12 @@ export function mountPayments(app: FakeApp) {
     const key = need(body, "idempotency_key");
     const hit = lk.state.idem[`payment:${key}`];
     const p = hit?.id ? findPayment(lk.state, hit.id) : undefined;
-    if (!p) throw E.notFound("No payment was made with that idempotency key.", "idempotency_key");
+    // "if no payment with the specified idempotency key is found, no action is taken and the endpoint returns
+    // successfully" (Square's CancelPaymentByIdempotencyKey reference).
+    if (!p) {
+      lk.note({ sentence: "Asked Square to cancel the payment made with an idempotency key no payment was made with (nothing to cancel)", title: "Cancel payment", tag: "payments" });
+      return json({});
+    }
     cancelPayment(lk, p);
     lk.note({ sentence: `Canceled the ${usd(p.total_money)} payment made with that idempotency key`, title: "Cancel payment", tag: "payments" });
     return json({}); // Square answers an empty body here

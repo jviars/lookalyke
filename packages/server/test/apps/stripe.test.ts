@@ -228,6 +228,14 @@ describe("Stripe: customers", () => {
     expect(next.data).toHaveLength(1);
     expect(next.data[0]!.id).not.toBe(either.data[0]!.id);
     await expect(stripe.customers.search({ query: "this is not a query" })).rejects.toMatchObject({ statusCode: 400 });
+    // the reference's own spelling of a metadata clause is double-quoted; AND, OR and NULL are case insensitive
+    const dq = await stripe.customers.search({ query: 'metadata["crew"]:"north" and name~"redwood"' });
+    expect(dq.data.map((c) => c.name)).toEqual(["Redwood Plumbing"]);
+    const lower = await stripe.customers.search({ query: "name:'Redwood Plumbing' or name:'Redwood Roofing'" });
+    expect(lower.data.map((c) => c.name).sort()).toEqual(["Redwood Plumbing", "Redwood Roofing"]);
+    const noPhone = await stripe.customers.search({ query: "phone:NULL AND name~'redwood'" });
+    expect(noPhone.data).toHaveLength(2);
+    await expect(stripe.customers.search({ query: "name~'a' AND name~'b' or name~'c'" })).rejects.toMatchObject({ statusCode: 400 });
   });
 
   it("expands ids into objects (expand[], and data.customer on a list)", async () => {
@@ -240,6 +248,13 @@ describe("Stripe: customers", () => {
     const list = await stripe.paymentIntents.list({ customer: c.id, expand: ["data.customer", "data.latest_charge.balance_transaction"] });
     expect((list.data[0]!.customer as any).name).toBe("Expand Me");
     expect(((list.data[0]!.latest_charge as any).balance_transaction as any).object).toBe("balance_transaction");
+    // "up to a maximum depth of four levels": Stripe's own example of the deepest one works, one more level does not
+    await expect(stripe.charges.list({ expand: ["data.payment_intent.customer.default_source"] })).resolves.toMatchObject({ object: "list" });
+    await expect(stripe.charges.list({ expand: ["data.payment_intent.customer.invoice_settings.default_payment_method"] })).rejects.toMatchObject({ statusCode: 400, param: "expand" });
+    // starting_after and ending_before "are mutually exclusive"
+    const both = await raw(`/v1/customers?starting_after=${c.id}&ending_before=${c.id}`);
+    expect(both.status).toBe(400);
+    expect(both.json.error.type).toBe("invalid_request_error");
   });
 });
 
@@ -390,6 +405,54 @@ describe("Stripe: payments", () => {
     expect(e).toMatchObject({ code: "card_declined", decline_code: "live_mode_test_card" });
   });
 
+  it("knows the rest of Stripe's testing page: other brands, co-branded and by-country cards, and their test names", async () => {
+    const year = new Date().getFullYear() + 2;
+    const card = async (number: string) => (await stripe.paymentMethods.create({ type: "card", card: { number, exp_month: 12, exp_year: year, cvc: "123" } })).card!;
+    expect(await card("6011981111111113")).toMatchObject({ brand: "discover", funding: "debit" });
+    expect(await card("6205500000000000004")).toMatchObject({ brand: "unionpay", last4: "0004" });
+    expect(await card("4000008260000000")).toMatchObject({ brand: "visa", country: "GB", funding: "credit" });
+    expect(await card("4000058260000005")).toMatchObject({ brand: "visa", country: "GB", funding: "debit" });
+    expect(await card("5555558265554449")).toMatchObject({ brand: "mastercard", country: "GB" });
+    expect(await card("3530111333300000")).toMatchObject({ brand: "jcb", country: "JP" });
+    expect(await card("4000002500001001")).toMatchObject({ brand: "visa", country: "FR", networks: { available: ["cartes_bancaires", "visa"] } });
+    // each of them pays
+    for (const number of ["4000002760000016", "4000000760000002", "4000050360000001", "4000051230000072", "4000003720000278"]) {
+      const pm = await stripe.paymentMethods.create({ type: "card", card: { number, exp_month: 12, exp_year: year, cvc: "123" } });
+      expect((await stripe.paymentIntents.create({ amount: 2000, currency: "usd", payment_method: pm.id, confirm: true, automatic_payment_methods: NEVER })).status, number).toBe("succeeded");
+    }
+    // the names on the page: by country, co-branded, and the ones whose after-effects are not acted out here
+    const named = async (id: string) => (await stripe.paymentIntents.create({ amount: 2000, currency: "usd", payment_method: id, confirm: true, automatic_payment_methods: NEVER, expand: ["payment_method"] })) as any;
+    expect((await named("pm_card_gb")).payment_method.card).toMatchObject({ country: "GB", last4: "0000" });
+    expect((await named("pm_card_gb_mastercard")).payment_method.card).toMatchObject({ country: "GB", brand: "mastercard" });
+    expect((await named("pm_card_th_debit")).payment_method.card).toMatchObject({ country: "TH", funding: "debit" });
+    expect((await named("pm_card_visa_cartesBancaires")).payment_method.card.networks.available).toEqual(["cartes_bancaires", "visa"]);
+    for (const id of ["pm_card_bypassPendingInternational", "pm_card_riskLevelElevated", "pm_card_createDispute", "pm_card_refundFail", "pm_card_avsFail", "pm_card_threeDSecureOptional"]) expect((await named(id)).status, id).toBe("succeeded");
+    // "Always authenticate" is pm_card_authenticationRequired (4000002760003184); "Authenticate unless set up" is ...OnSetup
+    expect((await named("pm_card_authenticationRequired")).payment_method.card.last4).toBe("3184");
+    expect((await named("pm_card_authenticationRequiredOnSetup")).payment_method.card.last4).toBe("3155");
+    // the 3D Secure cards the page declines even after authentication are declined
+    expect(await cardError(named("pm_card_authenticationRequiredChargeDeclinedInsufficientFunds"))).toMatchObject({ code: "card_declined", decline_code: "insufficient_funds" });
+    expect(await cardError(named("pm_card_threeDSecureRequiredChargeDeclined"))).toMatchObject({ code: "card_declined" });
+    expect((await stripe.charges.create({ amount: 2000, currency: "usd", source: "tok_de" })).payment_method_details!.card).toMatchObject({ country: "DE", last4: "0016" });
+  });
+
+  it("the incorrect-CVC card only fails its check when a CVC is sent", async () => {
+    const year = new Date().getFullYear() + 2;
+    // "Stripe skips the CVC check if you omit it, so the check can't fail"
+    const without = await stripe.paymentMethods.create({ type: "card", card: { number: "4000000000000127", exp_month: 12, exp_year: year } });
+    expect(without.card!.checks!.cvc_check).toBeNull();
+    expect((await stripe.paymentIntents.create({ amount: 2000, currency: "usd", payment_method: without.id, confirm: true, automatic_payment_methods: NEVER })).status).toBe("succeeded");
+    const withCvc = await stripe.paymentMethods.create({ type: "card", card: { number: "4000000000000127", exp_month: 12, exp_year: year, cvc: "123" } });
+    expect(withCvc.card!.checks!.cvc_check).toBe("fail");
+    expect(await cardError(stripe.paymentIntents.create({ amount: 2000, currency: "usd", payment_method: withCvc.id, confirm: true, automatic_payment_methods: NEVER }))).toMatchObject({ code: "incorrect_cvc" });
+    // a card with a CVC that passes says so; one made without a CVC has nothing to report
+    expect((await stripe.paymentMethods.create({ type: "card", card: { number: "4242424242424242", exp_month: 12, exp_year: year, cvc: "123" } })).card!.checks!.cvc_check).toBe("pass");
+    expect((await stripe.paymentMethods.create({ type: "card", card: { number: "4242424242424242", exp_month: 12, exp_year: year } })).card!.checks!.cvc_check).toBeNull();
+    // the "CVC check fails" card still pays; its check says fail
+    const check = await stripe.paymentMethods.create({ type: "card", card: { number: "4000000000000101", exp_month: 12, exp_year: year, cvc: "123" } });
+    expect(check.card!.checks!.cvc_check).toBe("fail");
+  });
+
   it("holds money with manual capture, captures part of it, and cancels another hold", async () => {
     const pi = await stripe.paymentIntents.create({ amount: 10000, currency: "usd", capture_method: "manual", payment_method: "pm_card_visa", confirm: true, automatic_payment_methods: NEVER });
     expect(pi).toMatchObject({ status: "requires_capture", amount_capturable: 10000, amount_received: 0, capture_method: "manual" });
@@ -403,12 +466,50 @@ describe("Stripe: payments", () => {
     const gone = await stripe.paymentIntents.cancel(hold.id, { cancellation_reason: "requested_by_customer" });
     expect(gone).toMatchObject({ status: "canceled", cancellation_reason: "requested_by_customer" });
     await expect(stripe.paymentIntents.cancel(hold.id)).rejects.toMatchObject({ code: "payment_intent_unexpected_state" });
+    // Since 2025-03-31.basil, releasing a hold is not a refund: the charge is untouched and no charge.refunded is sent
+    expect(await stripe.charges.retrieve(gone.latest_charge as string)).toMatchObject({ refunded: false, amount_refunded: 0, captured: false });
+    const recent = (await stripe.events.list({ limit: 6 })).data.map((e) => e.type);
+    expect(recent).toContain("payment_intent.canceled");
+    expect(recent).not.toContain("charge.refunded");
+    // an older API version still gets the old behaviour
+    const old = client(key(), { apiVersion: "2024-06-20" });
+    const oldHold = await old.paymentIntents.create({ amount: 4000, currency: "usd", capture_method: "manual", payment_method: "pm_card_visa", confirm: true, payment_method_types: ["card"] } as any);
+    const oldGone = await old.paymentIntents.cancel(oldHold.id);
+    expect(await stripe.charges.retrieve(oldGone.latest_charge as string)).toMatchObject({ refunded: true, amount_refunded: 4000 });
+    expect((await stripe.events.list({ limit: 3 })).data.map((e) => e.type)).toContain("charge.refunded");
+  });
+
+  it("payment_method_types is gone from intents since 2026-09-30, with Stripe's own error code", async () => {
+    const gone = await raw("/v1/payment_intents", { form: { amount: 1000, currency: "usd", payment_method_types: ["card"] } });
+    expect(gone.status).toBe(400);
+    expect(gone.json.error).toMatchObject({ type: "invalid_request_error", code: "payment_method_types_no_longer_supported", param: "payment_method_types" });
+    const si = await raw("/v1/setup_intents", { form: { payment_method_types: ["card"] } });
+    expect(si.json.error.code).toBe("payment_method_types_no_longer_supported");
+    // the version that removed it refuses it; the one before still takes it (on create, update and confirm)
+    const at = (v: string) => ({ "stripe-version": v });
+    expect((await raw("/v1/payment_intents", { form: { amount: 1000, currency: "usd", payment_method_types: ["card"] }, headers: at("2026-09-30.endive") })).json.error.code).toBe("payment_method_types_no_longer_supported");
+    const before = await raw("/v1/payment_intents", { form: { amount: 1000, currency: "usd", payment_method_types: ["card"] }, headers: at("2026-08-26.dahlia") });
+    expect(before.status).toBe(200);
+    expect((await raw(`/v1/payment_intents/${before.json.id}`, { form: { payment_method_types: ["card"] }, headers: at("2026-08-26.dahlia") })).status).toBe(200);
+    expect((await raw(`/v1/payment_intents/${before.json.id}/confirm`, { form: { payment_method: "pm_card_visa", payment_method_types: ["card"] }, headers: at("2026-08-26.dahlia") })).status).toBe(200);
+    expect((await raw(`/v1/payment_intents/${before.json.id}/confirm`, { form: { payment_method_types: ["card"] } })).json.error.code).toBe("payment_method_types_no_longer_supported");
+    // today's way works
+    expect((await stripe.paymentIntents.create({ amount: 1000, currency: "usd", allowed_payment_method_types: ["card"] } as any)).status).toBe("requires_payment_method");
   });
 
   it("checks amounts and states the way Stripe does", async () => {
     const small = await raw("/v1/payment_intents", { form: { amount: 20, currency: "usd", automatic_payment_methods: { enabled: true } } });
     expect(small.status).toBe(400);
     expect(small.json.error).toMatchObject({ code: "amount_too_small", param: "amount", message: "Amount must be at least $0.50. You provided $0.20." });
+    // a card payment may be up to 12 digits (the old 8-digit limit is for other payment methods), and 9 for Amex
+    const big = await raw("/v1/payment_intents", { form: { amount: 100_000_000, currency: "usd", payment_method: "pm_card_visa", confirm: true, automatic_payment_methods: NEVER } });
+    expect(big.json).toMatchObject({ status: "succeeded", amount: 100_000_000 });
+    const tooBig = await raw("/v1/payment_intents", { form: { amount: 1_000_000_000_000, currency: "usd", automatic_payment_methods: { enabled: true } } });
+    expect(tooBig.json.error).toMatchObject({ code: "amount_too_large", param: "amount" });
+    const amex = await raw("/v1/payment_intents", { form: { amount: 1_000_000_000, currency: "usd", payment_method: "pm_card_amex", confirm: true, automatic_payment_methods: NEVER } });
+    expect(amex.status).toBe(400);
+    expect(amex.json.error).toMatchObject({ code: "amount_too_large", param: "amount" });
+    expect((await raw("/v1/payment_intents", { form: { amount: 999_999_999, currency: "usd", payment_method: "pm_card_amex", confirm: true, automatic_payment_methods: NEVER } })).json.status).toBe("succeeded");
     const none = await raw("/v1/payment_intents", { form: { currency: "usd" } });
     expect(none.json.error).toMatchObject({ code: "parameter_missing", param: "amount", message: "Missing required param: amount." });
     const nan = await raw("/v1/payment_intents", { form: { amount: "abc", currency: "usd" } });
@@ -610,6 +711,23 @@ describe("Stripe: invoices", () => {
     expect(stored.data.length).toBe(0);
   });
 
+  it("an uncollectible invoice can still be paid: a decline leaves it uncollectible, a payment makes it paid", async () => {
+    const c = await stripe.customers.create({ name: "Late Payer", email: "late@example.com" });
+    const inv = await stripe.invoices.create({ customer: c.id, collection_method: "send_invoice", days_until_due: 14 });
+    await stripe.invoiceItems.create({ customer: c.id, invoice: inv.id, amount: 1500, currency: "usd" });
+    await stripe.invoices.finalizeInvoice(inv.id);
+    expect((await stripe.invoices.markUncollectible(inv.id)).status).toBe("uncollectible");
+    const types = async (n: number) => (await stripe.events.list({ limit: n })).data.map((e) => e.type);
+    // Stripe's status table: uncollectible + pay (failing) -> invoice.payment_failed, still uncollectible
+    await cardError(stripe.invoices.pay(inv.id, { payment_method: "pm_card_chargeCustomerFail" }));
+    expect((await stripe.invoices.retrieve(inv.id)).status).toBe("uncollectible");
+    expect(await types(6)).toContain("invoice.payment_failed");
+    // uncollectible + pay -> invoice.paid, paid
+    const paid = await stripe.invoices.pay(inv.id, { payment_method: "pm_card_visa" });
+    expect(paid).toMatchObject({ status: "paid", amount_paid: 1500, amount_remaining: 0 });
+    expect(await types(8)).toContain("invoice.paid");
+  });
+
   it("the hosted invoice page is plainly Lookalyke's, shows the invoice and takes a test card", async () => {
     const c = await maple();
     const inv = await stripe.invoices.create({ customer: c.id });
@@ -795,6 +913,35 @@ describe("Stripe: webhooks and events", () => {
     await rx.close();
   });
 
+  it("an event is written in the account's API version, or the endpoint's own, never the request's Stripe-Version", async () => {
+    const newest = await receiver();
+    const pinned = await receiver();
+    const own = await receiver();
+    srv.core.store.setWebhookTarget(sandbox(), "stripe", `${own.url}/own`);
+    await stripe.webhookEndpoints.create({ url: `${newest.url}/newest`, enabled_events: ["invoice.finalized"] });
+    const old = await stripe.webhookEndpoints.create({ url: `${pinned.url}/pinned`, enabled_events: ["invoice.finalized"], api_version: "2024-06-20" as any });
+    expect(old.api_version).toBe("2024-06-20");
+    const c = await stripe.customers.create({ name: "Versioned", email: "v@example.com" });
+    const inv = await stripe.invoices.create({ customer: c.id, collection_method: "send_invoice", days_until_due: 7 });
+    await stripe.invoiceItems.create({ customer: c.id, invoice: inv.id, amount: 900, currency: "usd" });
+    // the request names an old version; the account (and the saved event) stay on the newest
+    await client(key(), { apiVersion: "2023-10-16" }).invoices.finalizeInvoice(inv.id);
+    const at = async (rx: typeof newest) => JSON.parse((await waitFor(() => rx.hits.find((h) => JSON.parse(h.body).type === "invoice.finalized"))).body);
+    const a = await at(newest);
+    expect(a.api_version).toBe(Stripe.API_VERSION);
+    expect("payment_intent" in a.data.object).toBe(false); // a field 2025-03-31.basil dropped
+    expect((await at(own)).api_version).toBe(Stripe.API_VERSION);
+    const b = await at(pinned);
+    expect(b.id).toBe(a.id);
+    expect(b.api_version).toBe("2024-06-20");
+    expect("payment_intent" in b.data.object).toBe(true); // written the way that version shows an invoice
+    expect(b.data.object).toMatchObject({ id: inv.id, paid: false });
+    const saved = (await stripe.events.list({ type: "invoice.finalized", limit: 1 })).data[0]!;
+    expect(saved).toMatchObject({ id: a.id, api_version: Stripe.API_VERSION });
+    await settle();
+    await Promise.all([newest.close(), pinned.close(), own.close()]);
+  });
+
   it("every event also goes to the sandbox's own address, signed with the sandbox's signing secret", async () => {
     const mine = await receiver();
     const theirs = await receiver();
@@ -884,6 +1031,30 @@ describe("Stripe: idempotency", () => {
     expect(d2.json.error.payment_intent.id).toBe(d1.json.error.payment_intent.id);
     expect(rows().some((r) => r.detail.idempotencyKey === "k-3")).toBe(true);
     expect(state((s) => s.paymentIntents.length)).toBe(2);
+  });
+
+  it("an error from a call that began to run is kept too: a missing object and a wrong state are replayed", async () => {
+    // "Stripe caches the result after the API method begins execution, including errors. Retrying a cached 400
+    // response with the same key returns the same error."
+    const missing = { charge: "ch_nope" };
+    const m1 = await raw("/v1/refunds", { form: missing, headers: { "idempotency-key": "k-4" } });
+    const m2 = await raw("/v1/refunds", { form: missing, headers: { "idempotency-key": "k-4" } });
+    expect(m1.json.error.code).toBe("resource_missing");
+    expect(m2.status).toBe(m1.status);
+    expect(m2.headers.get("idempotent-replayed")).toBe("true");
+    expect(m2.json).toEqual(m1.json);
+    const reused = await raw("/v1/refunds", { form: { charge: "ch_other" }, headers: { "idempotency-key": "k-4" } });
+    expect(reused.json.error.type).toBe("idempotency_error");
+    const pi = await stripe.paymentIntents.create({ amount: 1000, currency: "usd", payment_method: "pm_card_visa", confirm: true, automatic_payment_methods: NEVER });
+    const s1 = await raw(`/v1/payment_intents/${pi.id}/capture`, { form: {}, headers: { "idempotency-key": "k-5" } });
+    const s2 = await raw(`/v1/payment_intents/${pi.id}/capture`, { form: {}, headers: { "idempotency-key": "k-5" } });
+    expect(s1.json.error.code).toBe("payment_intent_unexpected_state");
+    expect(s2.headers.get("idempotent-replayed")).toBe("true");
+    // a parameter Stripe does not take never ran, so it is not kept
+    const p1 = await raw("/v1/customers", { form: { colour: "green" }, headers: { "idempotency-key": "k-6" } });
+    expect(p1.json.error.code).toBe("parameter_unknown");
+    const p2 = await raw("/v1/customers", { form: { name: "Fixed" }, headers: { "idempotency-key": "k-6" } });
+    expect(p2.status).toBe(200);
   });
 });
 

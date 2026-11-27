@@ -153,7 +153,8 @@ export function mountCustomers(app: FakeApp) {
       card.enabled = false;
       card.state = "DISABLED";
     }
-    emitSquare(lk, "customer.deleted", "customer", customer.id, { customer }, `Sent customer.deleted for ${customerName(customer)}`);
+    // Square's customer.deleted event says so beside the object: "data": { "type": "customer", "id": ..., "deleted": true, "object": ... }
+    emitSquare(lk, "customer.deleted", "customer", customer.id, { customer }, `Sent customer.deleted for ${customerName(customer)}`, { deleted: true });
     lk.note({ sentence: `Deleted ${customerName(customer)} from Square`, title: `Delete ${customerName(customer)}` });
     return json({});
   }));

@@ -95,15 +95,16 @@ export default defineApp<StripeState>({
     "Built from scratch (not on emulate's Stripe plugin): that plugin has no payment-method, setup-intent, invoice, refund, payout, event, webhook-endpoint or idempotency support, and its objects cannot carry the links between a customer, a saved card, an invoice, its payment and the balance.",
     "stripe-node v23 always calls /v1/... on the host you give it and has no path setting, so give it an httpClient that puts /stripe in front of the path: `new Stripe(key, { host: \"127.0.0.1\", port: 4100, protocol: \"http\", httpClient: Stripe.createFetchHttpClient((url, init) => fetch(String(url).replace(\"/v1/\", \"/stripe/v1/\"), init)) })` (the tests show one). stripe-python, stripe-ruby, stripe-go and stripe-php take a base address instead (`<address>/stripe`), and curl works as `curl -u <key>: <address>/stripe/v1/customers`.",
     "The sandbox's secret key is the Stripe secret key (Bearer, or Basic with the key as the user name). The publishable key (lk_public_...) can only make card tokens and payment methods, and read or confirm a payment or setup intent with its client_secret; anything else answers Stripe's own 401 \"cannot be made with a publishable API key\".",
-    "Cards: Stripe's test numbers work (4242... succeeds; 4000000000000002 declines; ...9995 not enough money; ...0069 expired; ...0127 wrong security code; ...0119 processing error; ...0341 saves fine and declines when charged). Test names work too (pm_card_visa, pm_card_chargeDeclined, tok_visa, ...). Any other card number is declined the way Stripe's test mode declines a real card. Card numbers are never stored.",
+    "Cards: every card number on Stripe's testing page (docs.stripe.com/testing, as of November 2026) is known, and so are its pm_card_... and tok_... names (two tokens with no number on the page, tok_visa_chargeCustomerFailLostCard and ...StolenCard, are not). 4242... and the other brand, co-branded and by-country cards succeed (pm_card_gb is a UK Visa, and so on); 4000000000000002 declines; ...9995 not enough money; ...0069 expired; ...0127 wrong security code, when a CVC is sent (without one Stripe skips the check, and so does this); ...0119 processing error; ...0341 saves fine and declines when charged. The cards Stripe uses to act out Radar, disputes, later-settling refunds, 3D Secure, captcha and PIN prompts are taken as ordinary cards: they succeed (or decline, where the page says the payment is declined even after authentication) and none of that is acted out. A card number that is not on the page is declined (card_declined, with decline_code live_mode_test_card and Stripe's message about using a real card in test mode). Card numbers are never stored.",
     "How a charge ends: a trigger can force it; otherwise the card decides (a declining test card, or a saved card past its date); a card that would have worked meets the dashboard's \"next card payment\" setting (settings.cardOutcome: success, declined, insufficient_funds or expired; settings.cardScope: next or every).",
     "Invoices are numbered account-wide (Stripe's default is per customer): <8 characters>-<4 digits>, from 1001 (the busy-spring-week data leaves the next at 1043), and the number is given when the invoice is finalized, as on Stripe. Nothing happens on a timer: auto_advance is recorded but an invoice never finalizes or charges by itself, subscriptions do not renew, and Smart Retries and dunning emails are not run. Payouts made through the API land after two minutes.",
     "Money: a successful charge is available at once (no two-day wait), the fee is 2.9% + 30 cents, and refunds do not return the fee.",
     "Webhooks: POST /v1/webhook_endpoints answers with its signing secret once (whsec_...); every event goes to each endpoint that asked for it with that endpoint's secret, and to the sandbox's \"webhooks go to\" address with the sandbox's secret. `Stripe-Signature` is t=<seconds>,v1=<HMAC-SHA256 of \"<t>.<body>\">, so stripe.webhooks.constructEvent accepts it. Retries follow Lookalyke's schedule (1 min, 5 min, 30 min, 2 h), not Stripe's. The last 300 events can be listed.",
-    "Idempotency-Key: the same key with the same request replays the first answer (Idempotent-Replayed: true); the same key with different parameters is Stripe's 400 idempotency_error. Keys are kept for 24 hours, up to the latest 200 (stripe-node sends a fresh one with every POST).",
-    "The API version is the one stripe-node sends (default 2026-11-18.endive); a Stripe-Version older than 2025-03-31 gets the fields that later versions dropped (invoice.payment_intent, invoice.paid, subscription.current_period_end, ...).",
+    "Idempotency-Key: the same key with the same request replays the first answer (Idempotent-Replayed: true); the same key with different parameters is Stripe's 400 idempotency_error. An error is replayed too once the call began to run (a decline, a missing object, something its state does not allow, a 5xx); a 400 about the request's own parameters, a 401 and a 429 are not kept, as on Stripe. Keys are kept for 24 hours, up to the latest 200 (stripe-node sends a fresh one with every POST).",
+    "The API version is the one stripe-node sends (default 2026-11-18.endive); a Stripe-Version older than 2025-03-31 gets the fields that later versions dropped (invoice.payment_intent, invoice.paid, subscription.current_period_end, ...), and canceling an uncaptured payment marks its charge refunded and sends charge.refunded only for those older versions. payment_method_types on payment and setup intents answers 400 payment_method_types_no_longer_supported from 2026-09-30 on. Events are written in the account's version (the newest), whatever Stripe-Version the request that caused them named; a webhook endpoint made with its own api_version gets them written in that version.",
+    "Lists and search: starting_after and ending_before cannot be used together, expand[] goes at most four levels deep, and search takes metadata[\"key\"]:\"value\" or metadata['key']:'value' with AND, OR and NULL in any letter case. Search matches a whole value (or part of one with ~); Stripe's word-by-word matching is not copied.",
     "The hosted invoice page (hosted_invoice_url, with its PDF), the receipt page (receipt_url) and Checkout (checkout.session url) are Lookalyke's own pages, plainly labelled \"fake Stripe\"; they take a test card number. Checkout works for payment, setup and subscription modes; embedded Checkout and payment links do not.",
-    "Not covered: Connect, tax, coupons and discounts, shipping, disputes, Radar, 3D Secure (4000002500003155 is treated as an ordinary success), bank debits, wallets and other non-card payment methods, test clocks, credit notes, quotes, files, upcoming-invoice previews, and rejecting unknown parameters (a misspelled parameter is ignored, not a 400).",
+    "Not covered: Connect, tax, coupons and discounts, shipping, disputes, Radar, 3D Secure (a payment never stops at requires_action: 4000000000003220, 4000002500003155 and the other 3D Secure cards go straight through), bank debits, wallets and other non-card payment methods, test clocks, credit notes, quotes, files and upcoming-invoice previews. A misspelled or made-up top-level parameter is refused as on Stripe (400 parameter_unknown); names inside an object (card[...], metadata[...]) are not checked.",
   ],
 
   // The hosted invoice, receipt and Checkout pages carry no key. Their address names the sandbox: /i/<sandbox>/<token>.
@@ -174,8 +175,7 @@ export default defineApp<StripeState>({
         }
         await next();
         const res = c.res;
-        // Stripe keeps the answer of a request that began to run, not one refused for its parameters.
-        if (res.status < 300 || res.status === 402 || res.status >= 500) {
+        if (await beganToRun(res)) {
           st.idempotency[idem] = { fp, status: res.status, body: await res.clone().text(), at: lk.now(), requestId: lk.requestId ?? "" };
           // Stripe keeps a key for 24 hours; this fake keeps the latest 200 of those.
           const now = lk.now();
@@ -211,6 +211,27 @@ export default defineApp<StripeState>({
     });
   },
 });
+
+/**
+ * Which answers an Idempotency-Key keeps: "Stripe caches the result after the API method begins execution, including
+ * errors. Retrying a cached `400` response with the same key returns the same error. Errors that occur before execution
+ * begins, such as invalid parameters, an invalid API key, or rate limiting, don't cache a result."
+ * (docs.stripe.com/error-low-level)
+ *
+ * So a success, a decline, a missing object, a "you cannot do that to it now" and a 5xx are kept; a 400 about the
+ * request's own parameters is not (a `parameter_...` code, an amount out of range, or a `param` with no code, which is
+ * how this fake's parameter checks answer), and neither are 401, 403, 429 or a URL that is no API method.
+ */
+const PARAMETER_CODES = new Set(["url_invalid", "email_invalid", "amount_too_small", "amount_too_large", "payment_method_types_no_longer_supported"]);
+async function beganToRun(res: Response): Promise<boolean> {
+  if (res.status < 300 || res.status === 402 || res.status >= 500) return true;
+  if (res.status === 401 || res.status === 403 || res.status === 429) return false;
+  const e = ((await res.clone().json().catch(() => null)) as { error?: Record<string, unknown> } | null)?.error;
+  if (!e || /^Unrecognized request URL/.test(String(e.message))) return false;
+  const code = typeof e.code === "string" ? e.code : null;
+  if (code) return !(code.startsWith("parameter") || PARAMETER_CODES.has(code));
+  return e.param === undefined;
+}
 
 function sorted(v: unknown): unknown {
   if (Array.isArray(v)) return v.map(sorted);

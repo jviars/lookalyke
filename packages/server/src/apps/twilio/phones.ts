@@ -94,7 +94,9 @@ export function shortName(p: PhoneRec): string {
 /* opt-out keywords (Twilio's defaults, and Quo's)                                                                  */
 /* ---------------------------------------------------------------------------------------------------------------- */
 
-const STOP_WORDS = new Set(["STOP", "STOPALL", "UNSUBSCRIBE", "CANCEL", "END", "QUIT"]);
+// "By default, Twilio handles standard English-language reply messages: STOP, UNSUBSCRIBE, END, QUIT, STOPALL, REVOKE,
+// OPTOUT, and CANCEL" (twilio.com/docs/messaging/tutorials/advanced-opt-out).
+const STOP_WORDS = new Set(["STOP", "STOPALL", "UNSUBSCRIBE", "CANCEL", "END", "QUIT", "REVOKE", "OPTOUT"]);
 const START_WORDS = new Set(["START", "YES", "UNSTOP"]);
 
 export function optKeyword(text: string | undefined): "STOP" | "START" | null {

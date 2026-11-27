@@ -31,19 +31,50 @@ export const SQUARE_EVENTS = [
   "card.disabled",
 ];
 
-/** `x-square-hmacsha256-signature`: base64(HMAC-SHA256(signature key, notification URL + raw body)). */
-export function signSquare({ secret, url, body }: SignArgs): Record<string, string> {
-  return {
+/**
+ * `api_version_introduced` for ListWebhookEventTypes, for the event types Square's own example answer shows
+ * (developer.squareup.com/docs/webhooks/webhook-subscriptions-api). The field is optional, and the others' versions
+ * are not published anywhere this fake could copy them from, so they are left out rather than made up.
+ */
+const INTRODUCED: Record<string, string | undefined> = {
+  "payment.created": "2020-02-26",
+  "order.updated": "2020-04-22",
+  "customer.created": "2021-02-26",
+  "card.disabled": "2021-06-16",
+};
+
+/**
+ * The headers of a Square event notification (developer.squareup.com/docs/webhooks/step2subscribe):
+ *   x-square-hmacsha256-signature      base64(HMAC-SHA256(signature key, notification URL + raw body))
+ *   square-environment                 "Production or Sandbox": this is a sandbox
+ *   square-initial-delivery-timestamp  when the notification was first sent, RFC 3339; the same on every retry
+ *   square-retry-number                on a retry only: how many times it has been resent, this one included
+ *   square-retry-reason                on a retry only: why the last try failed (http_timeout: no answer within 10
+ *                                      seconds; http_error: a non-2xx answer; ssl_error: the certificate could not
+ *                                      be verified; other_error)
+ */
+export function signSquare({ secret, url, body, timestamp, attempt, firstSentAt, lastStatus, lastError }: SignArgs): Record<string, string> {
+  const headers: Record<string, string> = {
     "x-square-hmacsha256-signature": createHmac("sha256", secret).update(url + body, "utf8").digest("base64"),
+    "square-environment": "Sandbox",
+    "square-initial-delivery-timestamp": iso(firstSentAt ?? timestamp * 1000),
     "user-agent": "Square Connect v2",
   };
+  if (attempt !== undefined && attempt > 1) {
+    headers["square-retry-number"] = String(attempt - 1);
+    headers["square-retry-reason"] = lastStatus != null ? "http_error" : /didn't answer within|timed? ?out/i.test(lastError ?? "") ? "http_timeout" : /certificate|ssl|tls/i.test(lastError ?? "") ? "ssl_error" : "other_error";
+  }
+  return headers;
 }
 
 const matches = (types: string[], type: string) => types.some((t) => t === "*" || t === type);
 
-/** Send a Square event the way Square does: `{ merchant_id, type, event_id, created_at, data: { type, id, object } }`. */
-export function emitSquare(lk: Lks, type: string, dataType: string, id: string, object: unknown, sentence?: string): DeliveryRef[] {
-  const payload = { merchant_id: lk.state.merchant.id, type, event_id: randomUUID(), created_at: iso(lk.now()), data: { type: dataType, id, object: clone(object) } };
+/**
+ * Send a Square event the way Square does: `{ merchant_id, type, event_id, created_at, data: { type, id, object } }`.
+ * `extra` goes beside `object` in `data` (a customer.deleted event carries `deleted: true` there).
+ */
+export function emitSquare(lk: Lks, type: string, dataType: string, id: string, object: unknown, sentence?: string, extra: J = {}): DeliveryRef[] {
+  const payload = { merchant_id: lk.state.merchant.id, type, event_id: randomUUID(), created_at: iso(lk.now()), data: { type: dataType, id, ...extra, object: clone(object) } };
   const subs = lk.state.subscriptions.filter((s) => s.enabled && matches(s.event_types ?? [], type));
   const target = lk.webhookTarget();
   return lk.emit({
@@ -183,6 +214,6 @@ export function mountWebhooks(app: FakeApp) {
   }));
 
   app.get("/v2/webhooks/event-types", route(() =>
-    json({ event_types: SQUARE_EVENTS, metadata: SQUARE_EVENTS.map((e) => compact({ event_type: e, api_version_introduced: "2018-07-12", release_status: "PUBLIC" })) }),
+    json({ event_types: SQUARE_EVENTS, metadata: SQUARE_EVENTS.map((e) => compact({ event_type: e, api_version_introduced: INTRODUCED[e], release_status: "PUBLIC" })) }),
   ));
 }

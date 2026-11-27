@@ -107,9 +107,37 @@ describe("GitHub: errors", () => {
   it("a wrong key is refused in GitHub's error shape", async () => {
     const r = await call("/user", { token: "lk_secret_deadbeefdeadbeef" });
     expect(r.status).toBe(401);
-    expect(await r.json()).toMatchObject({ message: expect.stringContaining("Invalid API key"), documentation_url: "https://docs.github.com/rest", status: "401" });
+    // exactly api.github.com's body for a token it does not know
+    expect(await r.json()).toEqual({ message: "Bad credentials", documentation_url: "https://docs.github.com/rest", status: "401" });
     const bad = new Octokit({ auth: "nope", baseUrl: base(), log: quiet });
     await expect(bad.rest.users.getAuthenticated()).rejects.toMatchObject({ status: 401 });
+  });
+
+  it("answers the 2022-11-28 version, lists the versions GitHub has, and refuses one it doesn't", async () => {
+    expect(await (await call("/versions")).json()).toEqual(["2026-03-10", "2022-11-28"]);
+    const plain = await call("/user");
+    expect(plain.headers.get("x-github-api-version-selected")).toBe("2022-11-28");
+    expect((await call("/user", { headers: { "x-github-api-version": "2026-03-10" } })).status).toBe(200);
+    const old = await call("/user", { headers: { "x-github-api-version": "1999-01-01" } });
+    expect(old.status).toBe(400);
+    expect(await old.json()).toEqual({
+      message: "Bad Request",
+      errors: 'The version you specified in the "X-GitHub-API-Version" request header, "1999-01-01", is not a supported version. The following versions are currently supported: "2026-03-10" (most recent) and "2022-11-28".',
+      documentation_url: "https://docs.github.com/rest",
+      status: "400",
+    });
+  });
+
+  it("a failed validation is GitHub's 422 with an errors list, and timestamps have no milliseconds", async () => {
+    const noTitle = await call("/repos/octocat/gate-codes/issues", { method: "POST", json: {} });
+    expect(noTitle.status).toBe(422);
+    expect(await noTitle.json()).toMatchObject({ message: "Validation Failed", errors: [{ resource: "Issue", field: "title", code: "missing_field" }], status: "422" });
+    await call("/repos/octocat/gate-codes/labels", { method: "POST", json: { name: "twice", color: "ededed" } });
+    const twice = await call("/repos/octocat/gate-codes/labels", { method: "POST", json: { name: "twice", color: "ededed" } });
+    expect(twice.status).toBe(422);
+    expect(((await twice.json()) as any).errors).toEqual([{ resource: "Label", code: "already_exists", field: "name" }]);
+    const repo = (await (await call("/repos/octocat/gate-codes")).json()) as any;
+    expect(repo.created_at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
   });
 
   it("no key at all is refused the same way", async () => {
@@ -247,7 +275,7 @@ describe("GitHub: webhooks", () => {
       await gh.rest.repos.createWebhook({ owner: "octocat", repo: "keep-me", config: { url: `${rx.url}/after`, secret: "again", content_type: "json" }, events: ["issues"] });
       dropEmulators(srv.sandbox.id);
       await gh.rest.issues.create({ owner: "octocat", repo: "keep-me", title: "After the rebuild" });
-      const hit = await waitFor(() => rx.hits[0]);
+      const hit = await waitFor(() => rx.hits.find((h) => h.headers["x-github-event"] === "issues"));
       expect(hit.headers["x-hub-signature-256"]).toBe(sign("again", hit.body));
       expect(JSON.parse(hit.body).issue.title).toBe("After the rebuild");
     } finally {
@@ -255,18 +283,84 @@ describe("GitHub: webhooks", () => {
     }
   });
 
-  it("an organization hook gets its repositories' events, and a hook with no secret is signed with the sandbox's", async () => {
+  it("an organization hook is pinged when made, gets its repositories' events with `organization`, and with no secret is not signed", async () => {
     srv.core.loadSeed(srv.sandbox.id, "busy-spring-week");
     const rx = await receiver();
     try {
-      await gh.request("POST /orgs/{org}/hooks", { org: "maple-crew", name: "web", config: { url: `${rx.url}/org`, content_type: "json" }, events: ["issues"] });
+      const made = await gh.request("POST /orgs/{org}/hooks", { org: "maple-crew", name: "web", config: { url: `${rx.url}/org`, content_type: "json" }, events: ["issues"] });
+      // "After you create a new webhook, GitHub will send you a simple ping event"
+      const ping = await waitFor(() => rx.hits.find((h) => h.headers["x-github-event"] === "ping"));
+      expect(JSON.parse(ping.body)).toMatchObject({ zen: expect.any(String), hook_id: made.data.id, hook: { id: made.data.id }, organization: { login: "maple-crew" } });
       await gh.rest.issues.create({ owner: "maple-crew", repo: "crew-app", title: "Crash on launch" });
-      const hit = await waitFor(() => rx.hits[0]);
-      expect(JSON.parse(hit.body).repository.full_name).toBe("maple-crew/crew-app");
-      expect(hit.headers["x-hub-signature-256"]).toBe(sign(srv.core.store.webhookConfig(srv.sandbox.id, "github").secret, hit.body));
+      const hit = await waitFor(() => rx.hits.find((h) => h.headers["x-github-event"] === "issues"));
+      const body = JSON.parse(hit.body);
+      expect(body.repository.full_name).toBe("maple-crew/crew-app");
+      expect(body.organization).toMatchObject({ login: "maple-crew", id: expect.any(Number), url: expect.stringMatching(/\/orgs\/maple-crew$/) });
+      expect(body.issue.created_at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+      // which hook, and what it is installed on
+      expect(hit.headers["x-github-hook-id"]).toBe(String(made.data.id));
+      expect(hit.headers["x-github-hook-installation-target-type"]).toBe("organization");
+      expect(hit.headers["x-github-hook-installation-target-id"]).toBe(String(body.organization.id));
+      // the signature headers are only sent "if the webhook is configured with a secret"
+      expect(hit.headers["x-hub-signature-256"]).toBeUndefined();
+      expect(hit.headers["x-hub-signature"]).toBeUndefined();
+      expect(hit.headers["x-github-delivery"]).toBeTruthy();
     } finally {
       await rx.close();
     }
+  });
+
+  it("a push carries what GitHub's push event requires of each commit, and a pusher with a name", async () => {
+    const rx = await receiver();
+    try {
+      const hook = await gh.rest.repos.createWebhook({ owner: "maple-crew", repo: "web", config: { url: `${rx.url}/push`, secret: "p", content_type: "json" }, events: ["push"] });
+      await gh.request("POST /repos/{owner}/{repo}/hooks/{hook_id}/tests", { owner: "maple-crew", repo: "web", hook_id: hook.data.id });
+      const push = JSON.parse((await waitFor(() => rx.hits.find((h) => h.headers["x-github-event"] === "push"))).body);
+      expect(typeof push.pusher.name).toBe("string");
+      for (const c of push.commits) expect(c).toMatchObject({ id: expect.any(String), tree_id: expect.any(String), distinct: expect.any(Boolean), message: expect.any(String), timestamp: expect.any(String), url: expect.stringContaining("/commit/"), author: { name: expect.any(String) }, committer: { name: expect.any(String) } });
+      expect(push.head_commit ?? null).toEqual(push.commits.at(-1) ?? null);
+      expect(rx.hits.find((h) => h.headers["x-github-event"] === "push")!.headers["x-github-hook-installation-target-type"]).toBe("repository");
+    } finally {
+      await rx.close();
+    }
+  });
+
+  it("a pull request is an issue too: listed with `pull_request`, read and changed through the issues endpoints", async () => {
+    const rx = await receiver();
+    try {
+      await gh.rest.repos.createWebhook({ owner: "maple-crew", repo: "web", config: { url: `${rx.url}/pr`, secret: "pr", content_type: "json" }, events: ["issues", "issue_comment", "pull_request"] });
+      const base_branch = (await gh.rest.repos.get({ owner: "maple-crew", repo: "web" })).data.default_branch;
+      const main = await gh.rest.repos.getBranch({ owner: "maple-crew", repo: "web", branch: base_branch });
+      await gh.rest.git.createRef({ owner: "maple-crew", repo: "web", ref: "refs/heads/pr-as-issue", sha: main.data.commit.sha });
+      const pr = await gh.rest.pulls.create({ owner: "maple-crew", repo: "web", title: "Both things at once", head: "pr-as-issue", base: base_branch });
+      const number = pr.data.number;
+      const list = await gh.rest.issues.listForRepo({ owner: "maple-crew", repo: "web", state: "all", per_page: 100 });
+      const listed = list.data.find((i) => i.number === number)!;
+      expect(listed.pull_request).toMatchObject({ url: expect.stringMatching(new RegExp(`/pulls/${number}$`)), html_url: expect.stringMatching(new RegExp(`/pull/${number}$`)), diff_url: expect.stringMatching(/\.diff$/), patch_url: expect.stringMatching(/\.patch$/), merged_at: null });
+      expect(list.data.some((i) => !i.pull_request)).toBe(true);
+      const one = await gh.rest.issues.get({ owner: "maple-crew", repo: "web", issue_number: number });
+      expect(one.data).toMatchObject({ number, title: "Both things at once", pull_request: { merged_at: null } });
+      const renamed = await gh.rest.issues.update({ owner: "maple-crew", repo: "web", issue_number: number, title: "Renamed as an issue" });
+      expect(renamed.data.title).toBe("Renamed as an issue");
+      expect((await gh.rest.pulls.get({ owner: "maple-crew", repo: "web", pull_number: number })).data.title).toBe("Renamed as an issue");
+      const assigned = await gh.rest.issues.addAssignees({ owner: "maple-crew", repo: "web", issue_number: number, assignees: ["octocat"] });
+      expect(assigned.data.assignees?.map((a) => a.login)).toEqual(["octocat"]);
+      await gh.rest.issues.createComment({ owner: "maple-crew", repo: "web", issue_number: number, body: "On the pull request" });
+      const comment = JSON.parse((await waitFor(() => rx.hits.find((h) => h.headers["x-github-event"] === "issue_comment"))).body);
+      expect(comment.issue.pull_request).toMatchObject({ url: expect.stringMatching(new RegExp(`/pulls/${number}$`)) });
+      // what happens to a pull request is a `pull_request` event, never an `issues` one
+      await new Promise((r) => setTimeout(r, 150));
+      expect(rx.hits.filter((h) => h.headers["x-github-event"] === "issues").map((h) => JSON.parse(h.body).issue.number)).not.toContain(number);
+    } finally {
+      await rx.close();
+    }
+  });
+
+  it("closes an issue as a duplicate", async () => {
+    const made = await gh.rest.issues.create({ owner: "maple-crew", repo: "web", title: "Seen before" });
+    const closed = await gh.rest.issues.update({ owner: "maple-crew", repo: "web", issue_number: made.data.number, state: "closed", state_reason: "duplicate" });
+    expect(closed.data).toMatchObject({ state: "closed", state_reason: "duplicate" });
+    expect((await gh.rest.issues.get({ owner: "maple-crew", repo: "web", issue_number: made.data.number })).data.state_reason).toBe("duplicate");
   });
 
   it("the sandbox's own webhook address gets every event too, signed with its secret", async () => {
@@ -287,6 +381,23 @@ describe("GitHub: webhooks", () => {
     const out = githubApp.sign!({ secret: "k", url: "http://x", body: '{"a":1}', payload: {}, contentType: "application/json", event: "pull_request.opened", deliveryId: "whd_1", timestamp: 1 });
     expect(out["X-GitHub-Event"]).toBe("pull_request");
     expect(out["X-Hub-Signature-256"]).toBe(sign("k", '{"a":1}'));
+  });
+
+  it("PKCE: a sign-in that sent a code_challenge needs the matching code_verifier at the exchange", async () => {
+    const verifier = "a-long-random-verifier-string-1234567890-abcdefghij";
+    const challenge = crypto.createHash("sha256").update(verifier).digest("base64url");
+    const client = lkClientId(srv.sandbox.publicKey);
+    const redirectUri = "http://localhost:3000/cb";
+    const page = await (await fetch(`${base()}/login/oauth/authorize?client_id=${client}&redirect_uri=${encodeURIComponent(redirectUri)}&code_challenge=${challenge}&code_challenge_method=S256`)).text();
+    expect(page).toContain(`name="code_challenge" value="${challenge}"`);
+    const code = async () => {
+      const cb = await fetch(`${base()}/login/oauth/callback`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ login: "octocat", redirect_uri: redirectUri, scope: "", state: "", client_id: client, code_challenge: challenge, code_challenge_method: "S256" }) });
+      return new URL(cb.headers.get("location")!).searchParams.get("code")!;
+    };
+    const exchange = async (c: string, extra: Record<string, string>) => (await (await fetch(`${base()}/login/oauth/access_token`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" }, body: new URLSearchParams({ code: c, client_id: client, client_secret: key(), redirect_uri: redirectUri, ...extra }) })).json()) as any;
+    expect(await exchange(await code(), {})).toMatchObject({ error: "bad_verification_code" });
+    expect(await exchange(await code(), { code_verifier: "not-the-one" })).toMatchObject({ error: "bad_verification_code" });
+    expect((await exchange(await code(), { code_verifier: verifier })).access_token).toMatch(/^lkt_main_/);
   });
 });
 
@@ -364,7 +475,8 @@ describe("GitHub: Sign in with GitHub", () => {
     const token = form.get("access_token")!;
     expect(token).toMatch(/^lkt_main_/);
     expect(form.get("token_type")).toBe("bearer");
-    expect(form.get("scope")).toBe("read:user user:email");
+    // asked for space-delimited, answered comma-separated, as GitHub does ("scope":"repo,gist")
+    expect(form.get("scope")).toBe("read:user,user:email");
     const me: any = await (await call("/user", { token })).json();
     expect(me.login).toBe("dana");
     const asToken: any = await (await call("/user", { token, scheme: "token" })).json();
@@ -379,7 +491,7 @@ describe("GitHub: Sign in with GitHub", () => {
     // JSON when the app asks for it (Auth.js, Octokit)
     const second = await signIn("octocat", { json: true });
     const j = (await second.tok.json()) as any;
-    expect(j).toMatchObject({ token_type: "bearer", scope: "read:user user:email" });
+    expect(j).toMatchObject({ token_type: "bearer", scope: "read:user,user:email" });
     expect(j.access_token).toMatch(/^lkt_main_/);
   });
 

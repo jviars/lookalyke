@@ -5,6 +5,7 @@
  *
  *   /v3/company/<company id>/companyinfo, preferences, query, batch
  *   /v3/company/<company id>/customer, item, account, invoice, payment   (+ invoice/<id>/send)
+ *   webhooks in Intuit's CloudEvents format (or the older eventNotifications one, with the `legacyWebhooks` setting)
  *   /connect/oauth2, /oauth2/v1/tokens/bearer, /v2/oauth2/tokens/revoke (and /oauth2/v1/tokens/revoke), /.well-known/openid-configuration
  *
  * The company id (Connect shows it) is worked out from the public key, which is also the OAuth client id; the client
@@ -135,7 +136,10 @@ export default defineApp<QbState>({
     oauthRoutes(app);
     accountingRoutes(app);
   },
-  // Intuit's webhook signature: base64 of HMAC-SHA256 over the raw body, keyed with the verifier token.
+  // Webhooks are sent in Intuit's CloudEvents format; a sandbox whose app still reads the older `eventNotifications`
+  // body turns this on (PUT /_lookalyke/api/apps/quickbooks/settings with { "patch": { "legacyWebhooks": true } }).
+  settings: () => ({ legacyWebhooks: false }),
+  // Intuit's webhook signature, the same for both formats: base64 of HMAC-SHA256 over the raw body, keyed with the verifier token.
   sign: ({ secret, body }) => ({ "intuit-signature": crypto.createHmac("sha256", secret).update(body).digest("base64") }),
   triggers: quickbooksTriggers,
   seeds: { "busy-spring-week": busySpringWeek },
@@ -143,13 +147,18 @@ export default defineApp<QbState>({
   events: EVENTS,
   data,
   notes: [
-    "Revoke answers at Intuit's /v2/oauth2/tokens/revoke (what the discovery document names) and at the older /oauth2/v1/tokens/revoke.",
+    "Revoke answers at Intuit's /v2/oauth2/tokens/revoke (what the discovery document names) and at the older /oauth2/v1/tokens/revoke; a token this sandbox never issued answers 400. The discovery document lists what Intuit's does except userinfo_endpoint and jwks_uri: this fake has no OpenID Connect, so there is no id_token and no user info.",
     "Point your client at <address>/quickbooks. The Client ID is the sandbox's public key, the Client secret is its secret key, and the Company ID is the 16 digits Connect shows (a different company ID in the URL answers 403).",
-    "A server-side app can skip OAuth and send the secret key as the Bearer token. To try the sign-in flow instead, open /connect/oauth2 (a plainly labelled fake page, not Intuit's); tokens last one hour, refresh tokens rotate like Intuit's, and any refresh token your app already holds is accepted until it is revoked.",
+    "A server-side app can skip OAuth and send the secret key as the Bearer token. To try the sign-in flow instead, open /connect/oauth2 (a plainly labelled fake page, not Intuit's) with a scope: a link with no scope goes back to your app with error=invalid_scope. The code exchange needs the same redirect_uri as the link. Tokens last one hour, refresh tokens rotate like Intuit's, and any refresh token your app already holds is accepted until it is revoked.",
+    "A refresh token lasts 100 days from its last use and never longer than five years from the sign-in, as Intuit's do since 2026. Send the header x-include-refresh-token-hard-expires-in: true on a token request to get x_refresh_token_hard_expires_in, the seconds left of the five years.",
     "Records carry SyncToken, MetaData in Pacific time, and domain QBO. Updating needs the current SyncToken (an old one answers Fault 5010, Stale Object Error); `sparse: true` changes only the fields sent. A customer is made inactive with Active: false, and queries leave inactive records out unless they ask for them.",
-    "Invoices get DocNumber from 1043 on the Busy spring week data (1001 on an empty sandbox), a due date from the payment terms, and a Balance. A payment with Line.LinkedTxn lowers that Balance; operation=void zeroes an invoice and operation=delete removes it.",
-    "The query language handles select * / count(*) / field lists, where with = < > <= >= like in joined by and, order by, startposition and maxresults. Entities this fake keeps no records of (Vendor, Bill, Estimate, ...) answer with an empty QueryResponse. Not covered: reports, CDC, attachments, PDFs, taxes, multi-currency.",
-    "Webhooks go to the sandbox's address, signed in the intuit-signature header (base64 HMAC-SHA256 of the raw body, keyed with the signing secret shown in Webhooks). One request sends one notification with every record it changed (a payment sends Payment Create and Invoice Update). CloudEvents format is not sent.",
+    "Invoices get DocNumber from 1043 on the Busy spring week data (1001 on an empty sandbox), a due date from the payment terms, and a Balance. A payment with Line.LinkedTxn lowers that Balance; operation=delete removes an invoice, and is refused while payments are applied to it (what Intuit does there is not documented).",
+    "operation=void zeroes an invoice. If payments were applied to it they are un-applied, as Intuit describes: the amounts go back to each payment's UnappliedAmt and the links between them are cleared. A payment is voided the way Intuit's SDKs do it, POST /payment?operation=update&include=void; /payment?operation=void also works here, which is a Lookalyke convenience and not Intuit's.",
+    "The query language handles select * / count(*) / field lists, where with = < > <= >= like in joined by and, order by, startposition and maxresults, and CURRENT_DATE. Id takes only = and in, as Intuit says; a query that cannot be read answers Fault 4000 and one that names something unknown 4001, with the reason in Detail. Entities this fake keeps no records of (Vendor, Bill, Estimate, ...) answer with an empty QueryResponse. Not covered: reports, CDC, attachments, PDFs, taxes, multi-currency.",
+    "A batch takes at most 30 requests, the most Intuit recommends in one batch (the number its servers enforce is not published); more answers Fault 1040, Batch size exceeds allowed limit.",
+    "Webhooks go to the sandbox's address in Intuit's CloudEvents format: a JSON array with one event for every record a request changed (a payment sends qbo.payment.created.v1 and qbo.invoice.updated.v1), each with specversion, id, source, type, datacontenttype, time, intuitentityid, intuitaccountid (the company ID) and an empty data. They are signed in the intuit-signature header (base64 HMAC-SHA256 of the raw body, keyed with the signing secret shown in Webhooks).",
+    "The event names created, updated and deleted are Intuit's own. Intuit publishes no name for a void or an emailed invoice, so qbo.invoice.void.v1, qbo.payment.void.v1 and qbo.invoice.emailed.v1 follow what a third-party guide reports seeing and may differ from the real ones. The body is sent as application/json; Intuit says CloudEvents may arrive as application/cloudevents+json, so your endpoint should not turn a request down for its content type.",
+    "If your app still reads the format Intuit used before (eventNotifications, which it asked every app to move off by May 15, 2026), turn on the legacyWebhooks setting for the sandbox: PUT /_lookalyke/api/apps/quickbooks/settings with { \"patch\": { \"legacyWebhooks\": true } }. The signature is the same.",
     "Answers are always JSON, even if a client forgot Accept: application/json (the real service would answer XML).",
   ],
 });

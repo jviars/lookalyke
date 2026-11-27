@@ -10,7 +10,7 @@
  *   DELETE /{user-id}/permissions        disconnect the app -> { success: true }
  *   DELETE /{id}                         delete a post, photo or comment -> { success: true }
  *
- * All of it is also reachable under /v19.0/ (any /vNN.N/). Instagram is in instagram.ts, sign-in in oauth.ts.
+ * All of it is also reachable under a version prefix (/v27.0/). Instagram is in instagram.ts, sign-in in oauth.ts.
  */
 import type { Context } from "hono";
 import { json, lkOf, type FakeApp, type FakeContext, type Lk } from "../../define-app.js";
@@ -37,7 +37,7 @@ import {
   versionOf,
   type Actor, say } from "./util.js";
 
-/** The version prefix every route also answers under: /v19.0/, /v21.0/, any /vNN.N/. Versioned routes are mounted first. */
+/** The version prefix every route also answers under (/v21.0/ ... /v27.0/; see versionOf for expired and unknown ones). Versioned routes are mounted first. */
 export const VERSION = "/:ver{v[0-9]+\\.[0-9]+}";
 
 /* ---------------------------------------------------------------------------------------------------------------- */
@@ -146,12 +146,23 @@ async function getEdge(c: FakeContext): Promise<Response> {
     return reply(c, { data: scopes.map((permission) => ({ permission, status: "granted" })) });
   }
   if (ref.type === "ig_user" && edge === "content_publishing_limit") {
-    const used = st.publishes.filter((t) => lk.now() - t < 24 * 3600_000).length;
+    // "If omitted, the quota_usage field will be returned by default": `config` comes only with fields=config, and
+    // `since` (a Unix time) counts from then instead of from 24 hours ago.
+    // developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/ig-user/content_publishing_limit
+    const since = Number(text(p, "since"));
+    const from = Number.isFinite(since) && since > 0 ? since * 1000 : lk.now() - 24 * 3600_000;
+    const used = st.publishes.filter((t) => t >= from).length;
+    const asked = text(p, "fields")?.split(",").map((f) => f.trim()).filter(Boolean) ?? ["quota_usage"];
+    const row: Record<string, unknown> = {};
+    for (const f of asked) {
+      if (f === "quota_usage") row.quota_usage = used;
+      if (f === "config") row.config = { quota_total: 100, quota_duration: 86400 };
+    }
     say(lk, { sentence: `Checked the Instagram publishing limit (${used} of 100 used)`, title: "Check publishing limit" });
-    return reply(c, { data: [{ quota_usage: used, config: { quota_total: 100, quota_duration: 86400 } }] });
+    return reply(c, { data: [row] });
   }
 
-  const items = edgeItems(st, ref, edge);
+  const items = edgeItems(st, ref, edge, lk.now());
   if (items === null) return noField(edge, TYPE_NAMES[ref.type], v);
   let list = items;
   if (text(p, "order") === "reverse_chronological" && edge === "comments") list = [...items].reverse();
@@ -170,6 +181,8 @@ async function getEdge(c: FakeContext): Promise<Response> {
     likes: "Counted the likes on a post",
     reactions: "Counted the reactions on a post",
     media: `Listed the Instagram posts of @${ref.type === "ig_user" ? ref.rec.username : ""}`,
+    stories: `Listed the Instagram stories of @${ref.type === "ig_user" ? ref.rec.username : ""}`,
+    children: "Read the photos in an Instagram carousel",
   };
   say(lk, { sentence: `${what[edge] ?? `Read ${edge}`} (${plural(n, "item")})`, title: `Read ${edge}` });
   return reply(c, out);
@@ -204,7 +217,7 @@ async function postFeed(c: FakeContext): Promise<Response> {
   const sched = text(p, "scheduled_publish_time");
   if (sched !== undefined) {
     const t = /^\d+$/.test(sched) ? Number(sched) * 1000 : Date.parse(sched);
-    if (!Number.isFinite(t) || t < lk.now() + 10 * 60_000 || t > lk.now() + 30 * 24 * 3600_000) return invalidParam("The scheduled publish time must be between 10 minutes and 30 days from now.", versionFrom(c));
+    if (!Number.isFinite(t) || t < lk.now() + 10 * 60_000 || t > lk.now() + 75 * 24 * 3600_000) return invalidParam("The scheduled publish time must be between 10 minutes and 75 days from now.", versionFrom(c));
     if (published) return invalidParam("A post with a scheduled publish time must also have published=false.", versionFrom(c));
     scheduledAt = t;
   }
@@ -285,12 +298,17 @@ async function postNode(c: FakeContext): Promise<Response> {
   return reply(c, { success: true });
 }
 
-/** DELETE /{user-id}/permissions: the person disconnects the app; every user and page token it holds stops working. */
+/**
+ * DELETE /{user-id}/permissions: the person disconnects the app; every user and page token it holds stops working
+ * (code 190, subcode 458, "App Not Installed"). The tokens are marked, not dropped, so they can be told from ones that
+ * never existed; the next GET /me/accounts hands out new page tokens.
+ */
 function deletePermissions(c: FakeContext): Response {
   const lk = lkOf<MetaState>(c);
   const ref = refFor(lk, actorOf(c), c.req.param("id")!);
   if (!ref || ref.type !== "user") return unsupported("delete", c.req.param("id")!, versionFrom(c));
-  for (const [k, t] of Object.entries(lk.state.tokens)) if (t.kind !== "app") delete lk.state.tokens[k];
+  const now = lk.now();
+  for (const [k, t] of Object.entries(lk.state.tokens)) if (t.kind !== "app" && !t.revokedAt) lk.state.tokens[k] = { ...t, revokedAt: now };
   say(lk, { sentence: `${lk.state.user.name} disconnected the app (permissions removed)`, title: "Remove permissions" });
   return reply(c, { success: true });
 }

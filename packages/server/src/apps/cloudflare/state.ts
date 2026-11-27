@@ -137,10 +137,14 @@ export const zoneView = (state: CfState, z: CfZone) => ({
 
 export const PROXIABLE = new Set(["A", "AAAA", "CNAME"]);
 
-export const recordView = (zone: CfZone, r: CfRecord) => ({
+/**
+ * A DNS record as Cloudflare answers it today. Three things it used to send are gone: `locked` (July 2024), `zone_id`
+ * and `zone_name` (November 2024), and the old `meta` flags (auto_added, managed_by_apps, managed_by_argo_tunnel,
+ * source), which neither the API description nor the SDK lists any more. See
+ * developers.cloudflare.com/fundamentals/api/reference/deprecations.
+ */
+export const recordView = (r: CfRecord) => ({
   id: r.id,
-  zone_id: zone.id,
-  zone_name: zone.name,
   name: r.name,
   type: r.type,
   content: r.content,
@@ -149,8 +153,7 @@ export const recordView = (zone: CfZone, r: CfRecord) => ({
   ttl: r.ttl,
   ...(r.priority !== undefined ? { priority: r.priority } : {}),
   ...(r.data ? { data: r.data } : {}),
-  locked: false,
-  meta: { auto_added: false, managed_by_apps: false, managed_by_argo_tunnel: false, source: "primary" },
+  meta: {},
   comment: r.comment ?? "",
   settings: {},
   tags: r.tags,

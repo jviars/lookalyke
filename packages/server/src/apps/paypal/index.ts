@@ -66,14 +66,15 @@ export default defineApp<PayPalState>({
   auth: [{ kind: "bearer" }, { kind: "basic-pass" }],
   error: (status, message, c) => pipelineError(status, message, new URL(c.req.url).pathname),
   state: freshState,
-  settings: () => ({ autoApprove: true, nextCapture: "completed" }),
+  settings: () => ({ autoApprove: true, nextCapture: "completed", platformEvents: false }),
   events: PAYPAL_EVENTS,
   sign: signPayPal,
   describe: describePayPal,
   open: paypalOpen,
 
   routes(app) {
-    // PayPal puts its debug id in a header on every answer (the same one an error carries in its body).
+    // PayPal puts its debug id in a header on every answer (the same one an error carries in its body). The answers
+    // the pipeline makes before a request gets here (a refused key, Break things) get theirs in `pipelineError`.
     app.use("*", async (c, next) => {
       await next();
       const res = c.res;
@@ -116,8 +117,12 @@ export default defineApp<PayPalState>({
     "A buyer approves an order in a PayPal window. Here the order's `approve` link (or `payer-action` link, when payment_source.paypal is sent) opens a plain Lookalyke page with Approve and Cancel, which sends the buyer back to your return_url (with token and PayerID) or cancel_url. A trigger can approve an order too.",
     "autoApprove (on by default): capturing or authorizing an order that is still CREATED approves it on the spot (CHECKOUT.ORDER.APPROVED, then the capture), so server-only flows finish. Turn it off to get 422 ORDER_NOT_APPROVED until the buyer approves.",
     "Negative testing: send PayPal-Mock-Response: {\"mock_application_codes\":\"INSTRUMENT_DECLINED\"} (or TRANSACTION_REFUSED, PAYER_ACCOUNT_RESTRICTED, ORDER_ALREADY_CAPTURED, CAPTURE_FULLY_REFUNDED, INTERNAL_SERVER_ERROR, and the other Orders and Payments error codes) and the call ends with that error before anything changes. The nextCapture setting does the same for the next capture or authorization (declined), once.",
-    "Money is checked like PayPal's: two decimals (none for JPY, HUF, TWD), breakdown and item totals must add up (AMOUNT_MISMATCH, ITEM_TOTAL_MISMATCH), one currency per order. The fee on a capture is 3.49% + $0.49. PayPal-Request-Id makes create, capture, authorize and refund calls repeat their first answer. Create and refund answer the short form (id, status, links) unless Prefer: return=representation.",
+    "Money is checked like PayPal's: two decimals (none for JPY, HUF, TWD), breakdown and item totals must add up (AMOUNT_MISMATCH, ITEM_TOTAL_MISMATCH), one currency per order. The fee on a capture is 3.49% + $0.49.",
+    "Prefer: create, refund, capturing an authorization and reauthorize answer the short form (id, status, links) unless Prefer: return=representation. Capturing or authorizing an order is minimal by default too, as on PayPal: id, status, payment_source, payer, links and each purchase unit's reference_id, shipping and payments, without intent, amounts, items or times. Send Prefer: return=representation (or GET the order) for the whole order.",
+    "PayPal-Request-Id: a repeated id on create, capture, authorize, refund or capture-authorization does not run the call again. It shows what the first call made as it is now (not the first answer), and for the three Orders calls the repeat answers 200 rather than 201, as PayPal documents.",
+    "Authorizations last 29 days. Reauthorize follows PayPal's rules: 422 REAUTHORIZATION_TOO_SOON during the three-day honor period, then a new authorization (a new id) for the same hold, for up to 115% of the original amount and at most $75 more; it does not extend the 29 days, cannot itself be reauthorized or voided (void the original), and a capture through either id counts against the same hold.",
     "Webhooks go to every webhook registered with POST /v1/notifications/webhooks that asked for the event, and to the sandbox's own \u201cwebhooks go to\u201d address. Each has PAYPAL-TRANSMISSION-ID, -TIME, -SIG, PAYPAL-CERT-URL and PAYPAL-AUTH-ALGO. The signature is RSA-SHA256 over id|time|webhook id|crc32(body), made with a key Lookalyke makes when it starts; PAYPAL-CERT-URL serves its (self-signed) certificate. POST /v1/notifications/verify-webhook-signature answers SUCCESS for a genuine delivery and FAILURE for any other.",
+    "Events sent: CHECKOUT.ORDER.APPROVED, PAYMENT.CAPTURE.COMPLETED, PAYMENT.CAPTURE.REFUNDED, PAYMENT.AUTHORIZATION.CREATED and .VOIDED, and PAYMENT.CAPTURE.DECLINED for a declined capture (the Payments v2 name; PAYMENT.CAPTURE.DENIED is the v1 one and is not sent). CHECKOUT.ORDER.COMPLETED is, in PayPal's words, for marketplaces and platforms only, so it is sent only when the platformEvents setting is on (it is off by default).",
     "Events to the sandbox's own address are signed for the webhook id derived from the public key (shown here as `webhook id for the sandbox's address`); events to a registered webhook are signed for that webhook's id.",
     "Not covered: subscriptions, vault, payouts, invoicing, disputes, transaction search, Orders confirm-payment-source and tracking, card (advanced checkout) payment sources.",
   ],

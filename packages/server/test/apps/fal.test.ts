@@ -97,6 +97,10 @@ describe("fal: keys, in fal's own error shapes", () => {
     const upload = await jcall("/storage/upload/initiate", { method: "POST", json: { content_type: "image/png", file_name: "a.png" }, key: null });
     expect(upload.status).toBe(401);
     expect(upload.body).toEqual({ detail: "Authorization header is required" });
+    // rest.fal.ai has its own words for a key it doesn't know
+    const badUpload = await jcall("/storage/upload/initiate", { method: "POST", json: { content_type: "image/png", file_name: "a.png" }, key: "lk_secret_deadbeefdeadbeef" });
+    expect(badUpload.status).toBe(401);
+    expect(badUpload.body).toEqual({ detail: "No user found for Key ID and Secret" });
   });
 
   it("through the client's proxy a wrong key is refused the same way, and the SDK raises ApiError", async () => {
@@ -174,23 +178,35 @@ describe("fal: running a model directly (fal.run)", () => {
 
   it("answers other kinds of model in the shapes fal's own schemas give them", async () => {
     const run = (model: string, body: unknown) => jcall(`/${model}`, { method: "POST", json: body });
-    // Segment Anything 2: { image } (the mask), plus `images` for code that expects a list
+    // Segment Anything 2: { image } (the mask) and nothing else, as fal's SAM2ImageOutput has it
     const sam = await run("fal-ai/sam2/image", { image_url: "https://example.com/roof.jpg" });
     expect(sam.status).toBe(200);
     expect(sam.body.image).toMatchObject({ content_type: "image/png", width: 1024, height: 768, url: expect.stringContaining("/fal/files/main/m-1024x768-") });
     expect(sam.body.image.file_name).toMatch(/^m-1024x768/);
-    expect(sam.body.images).toEqual([sam.body.image]);
+    expect(Object.keys(sam.body)).toEqual(["image"]);
     const mask = Buffer.from(await (await fetch(sam.body.image.url)).arrayBuffer());
     expect(pngSize(mask)).toEqual({ w: 1024, h: 768 });
     // SAM 3: the preview image, the masks, and per-mask metadata; scores and boxes only when asked for
     const sam3 = await run("fal-ai/sam-3/image", { image_url: "https://example.com/roof.jpg", prompt: "roof", return_multiple_masks: true, max_masks: 3, include_scores: true });
-    const many = await run("fal-ai/sam-3/image", { image_url: "https://example.com/roof.jpg", prompt: "stall", return_multiple_masks: true, max_masks: 40 });
-    expect(many.body.masks).toHaveLength(40); // Crewtavo asks for up to 40
     expect(sam3.body.masks).toHaveLength(3);
     expect(sam3.body.image).toEqual(sam3.body.masks[0]);
     expect(sam3.body.scores).toHaveLength(3);
     expect(sam3.body).not.toHaveProperty("boxes");
+    expect(sam3.body).not.toHaveProperty("images"); // SAM3ImageOutput has image, masks, metadata, scores, boxes
     expect(sam3.body.metadata[0]).toMatchObject({ index: 0, score: expect.any(Number), box: expect.any(Array) });
+    // max_masks goes up to fal's documented 32; the 40 Crewtavo asks for is turned down, as fal's schema says
+    const most = await run("fal-ai/sam-3/image", { image_url: "https://example.com/roof.jpg", prompt: "stall", return_multiple_masks: true, max_masks: 32, include_scores: true, include_boxes: true });
+    expect(most.body.masks).toHaveLength(32);
+    expect(most.body.scores.every((n: number) => n > 0 && n <= 1)).toBe(true);
+    expect(most.body.boxes.every((b: number[]) => b.every((n) => n >= 0 && n <= 1))).toBe(true);
+    const tooMany = await run("fal-ai/sam-3/image", { image_url: "https://example.com/roof.jpg", prompt: "stall", return_multiple_masks: true, max_masks: 40 });
+    expect(tooMany.status).toBe(422);
+    expect(tooMany.body).toEqual({ detail: [{ loc: ["body", "max_masks"], msg: "Input should be less than or equal to 32", type: "less_than_equal", ctx: { le: 32 } }] });
+    expect((await run("fal-ai/sam-3/image", { image_url: "https://example.com/roof.jpg", max_masks: 0 })).body.detail[0]).toMatchObject({ loc: ["body", "max_masks"], type: "greater_than_equal" });
+    // the deprecated text_prompt still works next to prompt
+    const old = await run("fal-ai/sam-3/image", { image_url: "https://example.com/roof.jpg", text_prompt: "gutter" });
+    expect(old.status).toBe(200);
+    expect(sentences()).toContain("Traced the gutter on a photo with fal-ai/sam-3/image (about $0.005)");
     // background removal: { image } and nothing else
     const bria = await run("fal-ai/bria/background/remove", { image_url: "https://example.com/a.jpg" });
     expect(Object.keys(bria.body)).toEqual(["image"]);
@@ -199,13 +215,27 @@ describe("fal: running a model directly (fal.run)", () => {
     const up = await run("fal-ai/clarity-upscaler", { image_url: "https://example.com/a.jpg" });
     expect(Object.keys(up.body).sort()).toEqual(["image", "seed", "timings"]);
     expect(up.body.image).toMatchObject({ width: 2048, height: 1536 });
-    // Ideogram: { images, seed }; Nano Banana: { description, images }
-    const ideo = await run("fal-ai/ideogram/v3", { prompt: "a logo" });
+    // Ideogram: { images, seed }, up to 8 pictures; Nano Banana: { description, images }
+    const ideo = await run("fal-ai/ideogram/v3", { prompt: "a logo", num_images: 8 });
     expect(Object.keys(ideo.body).sort()).toEqual(["images", "seed"]);
+    expect(ideo.body.images).toHaveLength(8);
     expect(ideo.body.images[0]).toMatchObject({ content_type: "image/jpeg", file_name: expect.stringMatching(/^g-1024x1024/) });
     const nano = await run("fal-ai/nano-banana", { prompt: "a roof" });
     expect(Object.keys(nano.body).sort()).toEqual(["description", "images"]);
     expect(nano.body.images[0].content_type).toBe("image/png");
+    // Recraft V3: { images } alone, and one picture (its input has no num_images, so one that is sent is not looked at)
+    const recraft = await run("fal-ai/recraft-v3", { prompt: "a logo", num_images: 3 });
+    expect(recraft.status).toBe(200);
+    expect(Object.keys(recraft.body)).toEqual(["images"]);
+    expect(recraft.body.images).toHaveLength(1);
+    // Stable Diffusion XL (fal-ai/fast-sdxl): square_hd when no size is given, and up to 8 pictures
+    const sdxl = await run("fal-ai/fast-sdxl", { prompt: "a roof", num_images: 8 });
+    expect(sdxl.body.images).toHaveLength(8);
+    expect(sdxl.body.images[0]).toMatchObject({ width: 1024, height: 1024 });
+    expect((await run("fal-ai/fast-sdxl", { prompt: "a roof", num_images: 9 })).body.detail[0]).toMatchObject({ loc: ["body", "num_images"], type: "less_than_equal", ctx: { le: 8 } });
+    // fal-ai/imagen4/preview is gone from fal, so it is a model like any other this fake has never heard of
+    const gone = await run("fal-ai/imagen4/preview", { prompt: "a roof" });
+    expect(Object.keys(gone.body).sort()).toEqual(["output", "seed", "timings"]);
     // anything else: { output, seed, timings }
     const anything = await run("someone/new-model", { prompt: "hello", seed: 9 });
     expect(anything.status).toBe(200);
@@ -242,6 +272,30 @@ describe("fal: running a model directly (fal.run)", () => {
     expect(((await notJson.json()) as any).detail[0]).toMatchObject({ type: "json_invalid" });
     const edit = await jcall("/fal-ai/flux-pro/kontext", { method: "POST", json: { prompt: "make it spring" } });
     expect(edit.body.detail.map((d: any) => d.loc[1])).toEqual(["image_url"]);
+  });
+
+  it("checks output_format and a custom image_size against each model's own schema", async () => {
+    const run = (model: string, body: unknown) => jcall(`/${model}`, { method: "POST", json: body });
+    // Nano Banana and Segment Anything take webp; the picture itself is a PNG (Lookalyke draws no WebP)
+    const nano = await run("fal-ai/nano-banana", { prompt: "a roof", output_format: "webp" });
+    expect(nano.status).toBe(200);
+    expect(nano.body.images[0].content_type).toBe("image/png");
+    expect((await run("fal-ai/nano-banana/edit", { prompt: "greener", image_urls: ["https://example.com/a.jpg"], output_format: "webp" })).status).toBe(200);
+    expect((await run("fal-ai/sam2/image", { image_url: "https://example.com/a.jpg", output_format: "webp" })).status).toBe(200);
+    expect((await run("fal-ai/sam-3/image", { image_url: "https://example.com/a.jpg", output_format: "webp" })).status).toBe(200);
+    const tiff = await run("fal-ai/sam-3/image", { image_url: "https://example.com/a.jpg", output_format: "tiff" });
+    expect(tiff.body.detail[0]).toMatchObject({ loc: ["body", "output_format"], msg: "Input should be 'jpeg', 'png' or 'webp'", type: "enum" });
+    // the FLUX models take jpeg or png only
+    const flux = await run("fal-ai/flux/dev", { prompt: "x", output_format: "webp" });
+    expect(flux.status).toBe(422);
+    expect(flux.body.detail[0]).toMatchObject({ loc: ["body", "output_format"], msg: "Input should be 'jpeg' or 'png'", type: "enum" });
+    // a custom size is any width and height above 0, up to 14142
+    const small = await run("fal-ai/flux/dev", { prompt: "x", image_size: { width: 32, height: 16 } });
+    expect(small.status).toBe(200);
+    expect(small.body.images[0]).toMatchObject({ width: 32, height: 16 });
+    expect(jpegSize(Buffer.from(await (await fetch(small.body.images[0].url)).arrayBuffer()))).toEqual({ w: 32, h: 16 });
+    const zero = await run("fal-ai/flux/dev", { prompt: "x", image_size: { width: 0, height: 20000 } });
+    expect(zero.body.detail.map((d: any) => `${d.loc.join(".")}:${d.type}`)).toEqual(["body.image_size.width:greater_than", "body.image_size.height:less_than_equal"]);
   });
 
   it("only takes POST, and wants owner/model", async () => {
@@ -319,7 +373,7 @@ describe("fal: the queue, called directly", () => {
     expect(c1.body).toEqual({ status: "OK" });
     // a canceled request is COMPLETED, with an error, and its result is 499
     const after = await jcall(`/queue/fal-ai/flux/requests/${queued}/status`);
-    expect(after.body).toMatchObject({ status: "COMPLETED", error: "Request cancelled" });
+    expect(after.body).toMatchObject({ status: "COMPLETED", error: "Request cancelled", error_type: "client_cancelled" });
     const result = await jcall(`/queue/fal-ai/flux/requests/${queued}`);
     expect(result.status).toBe(499);
 
@@ -347,6 +401,26 @@ describe("fal: the queue, called directly", () => {
     expect(r.body).toEqual({ detail: "Request not found" });
     expect(sentences()).toContain(`Canceled fal request ${queued.slice(0, 8)}\u2026 for fal-ai/flux/dev`);
     expect(rows().find((x) => x.sentence.startsWith("Tried to cancel fal request"))?.detail.whyFailed?.linkLabel).toBe("See the saved requests");
+  });
+
+  it("a queue address with the whole model id in it is 405, as fal's docs say; workflows/ and comfy/ keep three parts", async () => {
+    const id = (await jcall("/queue/fal-ai/flux/dev", { method: "POST", json: { prompt: "a" } })).body.request_id as string;
+    for (const [tail, method] of [["/status", "GET"], ["", "GET"], ["/cancel", "PUT"]] as const) {
+      const r = await jcall(`/queue/fal-ai/flux/dev/requests/${id}${tail}`, { method });
+      expect(r.status).toBe(405);
+      expect(r.body).toEqual({ detail: "Method Not Allowed" });
+    }
+    const row = rows().find((x) => x.title === "Wrong queue address")!;
+    expect(row.sentence).toBe("Your app asked fal about a request with the whole model id in the address (fal-ai/flux/dev)");
+    expect(row.detail.whyFailed?.text).toContain("fal-ai/flux/requests/");
+    expect((await jcall(`/queue/fal-ai/flux/requests/${id}/status`)).status).toBe(200);
+    // the official client puts a namespace in front of owner/alias, and the addresses a submit answers do the same
+    const fal = proxied();
+    const sub = await fal.queue.submit("workflows/acme/roof-report", { input: { prompt: "a report" } });
+    expect(sub.response_url).toBe(`${base()}/queue/workflows/acme/roof-report/requests/${sub.request_id}`);
+    expect((await fal.queue.status("workflows/acme/roof-report", { requestId: sub.request_id })).status).toBe("COMPLETED");
+    expect(((await fal.queue.result("workflows/acme/roof-report", { requestId: sub.request_id })).data as any).seed).toEqual(expect.any(Number));
+    expect((await jcall(`/queue/workflows/acme/roof-report/extra/requests/${sub.request_id}/status`)).status).toBe(405);
   });
 
   it("accepts a job with bad input, and the 422 arrives with the result (and the status says it failed)", async () => {
@@ -501,6 +575,22 @@ describe("fal: the official @fal-ai/client in proxy mode", () => {
     const nothing = await fetch(`${base()}/storage/upload/main/u-neverissued`, { method: "PUT", body: "x" });
     expect(nothing.status).toBe(404);
   });
+
+  it("storage.upload sends a file over 90 MB in parts: initiate-multipart, a PUT per part, then complete", async () => {
+    const fal = proxied();
+    const big = Object.assign(new Blob([new Uint8Array(91 * 1024 * 1024)], { type: "video/mp4" }), { name: "walkthrough.mp4" });
+    const progress: number[] = [];
+    const url = await fal.storage.upload(big as any, { multipart: { chunkSize: 24 * 1024 * 1024 }, onUploadProgress: (p: any) => progress.push(p.partNumber) } as any);
+    expect(url).toMatch(new RegExp(`^${srv.url}/fal/files/main/u-[0-9a-z]+\\.mp4$`));
+    expect(progress).toEqual([1, 2, 3, 4]);
+    expect(sentences()).toContain("Asked fal for an address to upload walkthrough.mp4 to in parts");
+    expect(sentences()).toContain("Uploaded part 4 of walkthrough.mp4 (19.0 MB) to fal");
+    expect(sentences()).toContain("Finished uploading walkthrough.mp4 (91.0 MB) to fal in parts");
+    expect((await fetch(url)).status).toBe(200);
+    // a part for an upload nobody started is unknown
+    expect((await fetch(`${base()}/storage/upload/main/u-neverissued/1`, { method: "PUT", body: "x" })).status).toBe(404);
+    expect((await fetch(`${base()}/storage/upload/main/u-neverissued/complete`, { method: "POST", body: "{}" })).status).toBe(404);
+  });
 });
 
 describe("fal: the official client straight at fal's addresses (rewritten to the fake)", () => {
@@ -611,8 +701,40 @@ describe("fal: the platform API (models and prices)", () => {
     expect(sam.body.models.map((m: any) => m.endpoint_id)).toEqual(expect.arrayContaining(["fal-ai/sam2/image", "fal-ai/sam-3/image"]));
     const cat = await jcall("/v1/models?category=text-to-image&limit=100");
     expect(cat.body.models.every((m: any) => m.metadata.category === "text-to-image")).toBe(true);
+    // asked for by id, a model the list doesn't have is fal's 404 (also when only one of several is unknown)
     const none = await jcall("/v1/models?endpoint_id=nobody/nothing");
-    expect(none.body.models).toEqual([]);
+    expect(none.status).toBe(404);
+    expect(none.body).toEqual({ error: { type: "not_found", message: "Endpoint(s) not found" } });
+    expect((await jcall("/v1/models?endpoint_id=fal-ai/flux/dev,fal-ai/imagen4/preview")).status).toBe(404);
+  });
+
+  it("names and groups the models the way fal's own list does", async () => {
+    const r = await jcall("/v1/models?limit=100");
+    const by = Object.fromEntries(r.body.models.map((m: any) => [m.endpoint_id, m.metadata]));
+    expect(by["fal-ai/fast-sdxl"]).toMatchObject({ display_name: "Stable Diffusion XL", group: { key: "stable-diffusion-xl", label: "Text to Image" } });
+    expect(by["fal-ai/ideogram/v3"]).toMatchObject({ display_name: "Ideogram Text to Image", group: { key: "ideogram-v3", label: "Text to Image" } });
+    expect(by["fal-ai/sam-3/image"]).toMatchObject({ display_name: "Segment Anything Model 3", group: { key: "sam3", label: "Image to Image" } });
+    expect(by["fal-ai/bria/background/remove"]).toMatchObject({ display_name: "Bria RMBG 2.0", group: { key: "bria", label: "Remove Background" } });
+    expect(by["fal-ai/nano-banana/edit"]).toMatchObject({ display_name: "Nano Banana", group: { key: "nano-banana", label: "Image Editing" } });
+    expect(by["fal-ai/flux-pro/kontext"].group).toEqual({ key: "flux-pro-kontext", label: "Kontext [pro] -- Editing" });
+    // Recraft V3 and the Clarity upscaler are in no group
+    expect(by["fal-ai/recraft-v3"]).not.toHaveProperty("group");
+    expect(by["fal-ai/clarity-upscaler"]).not.toHaveProperty("group");
+    expect(by).not.toHaveProperty("fal-ai/imagen4/preview");
+  });
+
+  it("answers the model list and /v1/meta without a key, as fal does; prices still need one", async () => {
+    const list = await jcall("/v1/models?endpoint_id=fal-ai/flux/dev", { key: null });
+    expect(list.status).toBe(200);
+    expect(list.body.models[0].endpoint_id).toBe("fal-ai/flux/dev");
+    expect(list.body.models[0].metadata.is_favorited).toBeNull();
+    const meta = await jcall("/v1/meta", { key: null });
+    expect(meta.status).toBe(200);
+    expect(meta.body).toEqual({ webhook_ip_ranges: ["127.0.0.1/32", "::1/128"] });
+    expect((await jcall("/v1/meta")).status).toBe(200);
+    // a key that is sent is still checked
+    expect((await jcall("/v1/models", { key: "lk_secret_deadbeefdeadbeef" })).status).toBe(401);
+    expect((await jcall("/v1/models/pricing?endpoint_id=fal-ai/flux/dev", { key: null })).status).toBe(401);
   });
 
   it("gives unit prices for one model, several (comma or repeated), and says what is missing", async () => {
@@ -622,7 +744,10 @@ describe("fal: the platform API (models and prices)", () => {
     const csv = await jcall("/v1/models/pricing?endpoint_id=fal-ai/flux/dev,fal-ai/flux/schnell");
     expect(csv.body.prices.map((p: any) => [p.endpoint_id, p.unit_price])).toEqual([["fal-ai/flux/dev", 0.025], ["fal-ai/flux/schnell", 0.003]]);
     const rep = await jcall("/v1/models/pricing?endpoint_id=fal-ai/flux-pro/v1.1&endpoint_id=fal-ai/nano-banana");
-    expect(rep.body.prices.map((p: any) => p.unit_price)).toEqual([0.04, 0.039]);
+    expect(rep.body.prices.map((p: any) => p.unit_price)).toEqual([0.04, 0.0398]);
+    // SAM 3 is billed per request
+    const sam3 = await jcall("/v1/models/pricing?endpoint_id=fal-ai/sam-3/image");
+    expect(sam3.body.prices).toEqual([{ endpoint_id: "fal-ai/sam-3/image", unit_price: 0.005, unit: "requests", currency: "USD" }]);
     const missing = await jcall("/v1/models/pricing");
     expect(missing.status).toBe(400);
     expect(missing.body.error.type).toBe("validation_error");
@@ -635,7 +760,7 @@ describe("fal: the platform API (models and prices)", () => {
   it("estimates what a number of calls would cost", async () => {
     const r = await jcall("/v1/models/pricing/estimate", { method: "POST", json: { estimate_type: "unit_price", endpoints: { "fal-ai/flux/dev": { unit_quantity: 40 }, "fal-ai/nano-banana": { unit_quantity: 10 } } } });
     expect(r.status).toBe(200);
-    expect(r.body).toEqual({ estimate_type: "unit_price", total_cost: 1.39, currency: "USD" });
+    expect(r.body).toEqual({ estimate_type: "unit_price", total_cost: 1.398, currency: "USD" });
     expect((await jcall("/v1/models/pricing/estimate", { method: "POST", json: {} })).status).toBe(400);
   });
 

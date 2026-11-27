@@ -65,16 +65,44 @@ describe("the version header and the current error format", () => {
     const none = await q("/phone-numbers", { version: null });
     expect(none.status).toBe(400);
     const err = await body(none);
-    expect(err).toMatchObject({ title: "Bad Request", docs: "https://quo.com/docs", errors: [{ path: "/header/Quo-Api-Version" }] });
-    expect(err.code).toBeUndefined(); // the current API has no code or status in its errors
-    expect((await q("/phone-numbers", { version: "2025-01-01" })).status).toBe(400);
+    // The one sentence api.quo.com answers, with a trace and no errors[].
+    expect(err).toMatchObject({ title: "Bad Request", message: "Unsupported or missing Quo-Api-Version header. Supported versions: 2026-03-30", docs: "https://quo.com/docs" });
+    expect(Object.keys(err).sort()).toEqual(["docs", "message", "title", "trace"]);
+    expect(err.trace).toMatch(/^\d{19}$/);
+    const other = await q("/phone-numbers", { version: "2025-01-01" });
+    expect(other.status).toBe(400);
+    expect((await body(other)).message).toBe(err.message);
     expect(rows().some((r) => r.sentence === "Quo refused a request without the Quo-Api-Version header (send 2026-03-30)" && r.attention)).toBe(true);
     // v1 needs no header
     expect((await q("/v1/phone-numbers", { version: null })).status).toBe(200);
   });
 
-  it("a missing or wrong key is still 401", async () => {
-    expect((await fetch(`${srv.url}/quo/phone-numbers`, { headers: { "quo-api-version": "2026-03-30" } })).status).toBe(401);
+  it("a missing or wrong key is 401 in the current format: title, message, docs and a trace, with no code or status", async () => {
+    for (const headers of [{ "quo-api-version": "2026-03-30" }, { "quo-api-version": "2026-03-30", authorization: "lk_secret_0000000000000000" }]) {
+      const res = await fetch(`${srv.url}/quo/phone-numbers`, { headers });
+      expect(res.status).toBe(401);
+      const err = await body(res);
+      expect(err).toMatchObject({ title: "Unauthorized", docs: "https://quo.com/docs" });
+      expect(Object.keys(err).sort()).toEqual(["docs", "message", "title", "trace"]);
+    }
+  });
+
+  it("Quo checks the version before the key: a request with neither is 400 about the version", async () => {
+    for (const headers of [{}, { authorization: "lk_secret_0000000000000000" }, { authorization: "lk_secret_0000000000000000", "quo-api-version": "2025-01-01" }] as Record<string, string>[]) {
+      const res = await fetch(`${srv.url}/quo/users`, { headers });
+      expect(res.status).toBe(400);
+      expect((await body(res)).message).toBe("Unsupported or missing Quo-Api-Version header. Supported versions: 2026-03-30");
+    }
+    // v1 has no version header, so there a missing key is simply 401.
+    expect((await fetch(`${srv.url}/quo/v1/users`)).status).toBe(401);
+  });
+
+  it("Break things answers in the current format on current paths", async () => {
+    srv.core.setBehavior(srv.sandbox.id, "quo", { mode: "errors", errorStatus: 500 });
+    const res = await q("/users");
+    srv.core.setBehavior(srv.sandbox.id, "quo", { mode: "normal" });
+    expect(res.status).toBe(500);
+    expect(await body(res)).toEqual({ title: "Unexpected", message: expect.any(String), docs: "https://quo.com/docs" });
   });
 });
 
@@ -93,6 +121,20 @@ describe("numbers and people", () => {
     expect((await body(tooMany)).errors[0].path).toBe("/query/limit");
     expect((await q(`/phone-numbers/${numberId}`)).status).toBe(200);
     expect((await q("/phone-numbers/PNnope")).status).toBe(404);
+  });
+
+  it("one number takes include=restrictions and include=businessHours; the people on it are not an include", async () => {
+    const plain = (await body(await q(`/phone-numbers/${numberId}`))).data;
+    expect(plain.businessHours).toBeUndefined();
+    const both = (await body(await q(`/phone-numbers/${numberId}?include=restrictions,businessHours`))).data;
+    // No hours are kept, so they are what Quo shows for a number with none stored.
+    expect(both.businessHours).toEqual({ enabled: false, timezone: "America/Los_Angeles", schedule: null });
+    expect(both.restrictions.calling.US).toBe("unrestricted");
+    const users = await q(`/phone-numbers/${numberId}?include=users`);
+    expect(users.status).toBe(400);
+    expect((await body(users)).errors[0]).toMatchObject({ path: "/query/include/0", value: "users" });
+    // businessHours is only on the one-number endpoint, not on the list.
+    expect((await q("/phone-numbers?include=businessHours")).status).toBe(400);
   });
 
   it("lists the people on the number and in the workspace", async () => {
@@ -202,6 +244,34 @@ describe("webhooks", () => {
     await bad({ url: "https://example.test", events: [] }, "/body/events");
     await bad({ url: "https://example.test", events: ["message.sent"] }, "/body/events/0");
     await bad({ url: "https://example.test", events: ["message.received"], resourceIds: ["PNnotours"] }, "/body/resourceIds");
+    // Making a webhook, resourceIds has at least one item; leave it out for every number.
+    await bad({ url: "https://example.test", events: ["message.received"], resourceIds: [] }, "/body/resourceIds");
+  });
+
+  it("takes the contact note events Quo added in November 2026, though nothing here sends them", async () => {
+    const made = await q("/webhooks", { method: "POST", json: { url: "https://example.test/notes", events: ["contact.note.created", "contact.note.updated"] } });
+    expect(made.status).toBe(201);
+    const w = (await body(made)).data;
+    expect(w).toMatchObject({ events: ["contact.note.created", "contact.note.updated"], resourceIds: ["*"] });
+    await q(`/webhooks/${w.id}`, { method: "DELETE" });
+  });
+
+  it("changing resourceIds to null, [] or [\"*\"] clears the phone number filter, and the webhook keeps hearing", async () => {
+    const rx = await receiver();
+    try {
+      const w = await makeHook(`${rx.url}/quo`, ["message.delivered"]);
+      for (const cleared of [null, [], ["*"]]) {
+        await q(`/webhooks/${w.id}`, { method: "PATCH", json: { resourceIds: [numberId] } });
+        const res = await q(`/webhooks/${w.id}`, { method: "PATCH", json: { resourceIds: cleared } });
+        expect(res.status).toBe(200);
+        expect((await body(res)).data.resourceIds).toEqual(["*"]);
+      }
+      const m = (await body(await send([DANA], "Still listening"))).data;
+      await waitFor(() => rx.hits.find((h) => eventOf(h).data.resource.id === m.id), 4000);
+      await q(`/webhooks/${w.id}`, { method: "DELETE" });
+    } finally {
+      await rx.close();
+    }
   });
 
   it("a customer's reply is message.received in the 2026-03-30 shape, signed so svix verifies it", async () => {
@@ -230,14 +300,16 @@ describe("webhooks", () => {
       const w = await makeHook(`${rx.url}/quo`);
       const ok = (await body(await send([DANA], "Delivered one"))).data;
       const delivered = (await waitFor(() => rx.hits.find((h) => eventOf(h).data.resource.id === ok.id), 4000)) as Hit;
-      expect(eventOf(delivered)).toMatchObject({ type: "message.delivered", data: { resource: { status: "delivered", direction: "outgoing" }, context: { recipientIdentifiers: [DANA] } } });
+      expect(eventOf(delivered)).toMatchObject({ type: "message.delivered", data: { resource: { status: "delivered", direction: "outgoing", media: [] }, context: { recipientIdentifiers: [DANA] } } });
+      expect(eventOf(delivered).data.resource.errorCode).toBeUndefined();
       expect(verified(delivered, w.key)).toBe(true);
 
       const id = addPhone("+15550104499", "Dana Whitfield").id;
       setPhone(id, { nextOutcome: "fails" });
       const bad = (await body(await send(["+15550104499"], "Will this arrive?"))).data;
       const undelivered = (await waitFor(() => rx.hits.find((h) => eventOf(h).data.resource.id === bad.id), 4000)) as Hit;
-      expect(eventOf(undelivered)).toMatchObject({ type: "message.undelivered", data: { resource: { status: "undelivered", errorCode: "30003" } } });
+      // message.undelivered carries the media AND an errorCode (only message.failed has no media).
+      expect(eventOf(undelivered)).toMatchObject({ type: "message.undelivered", data: { resource: { status: "undelivered", errorCode: "30003", media: [] } } });
       await q(`/webhooks/${w.id}`, { method: "DELETE" });
     } finally {
       await rx.close();
@@ -273,8 +345,67 @@ describe("webhooks", () => {
       expect(eventOf(hit)).toEqual(event);
       expect(verified(hit, w.key)).toBe(true);
       expect((await q(`/webhooks/${w.id}/events/test`, { method: "POST", json: { eventType: "nope" } })).status).toBe(400);
+      // Quo's samples: undelivered has media and errorCode 30007; failed has errorCode 30006 and no media.
+      const sample = async (eventType: string) => (await body(await q(`/webhooks/${w.id}/events/test`, { method: "POST", json: { eventType } }))).data.resource;
+      expect(await sample("message.undelivered")).toEqual({ id: "AC-message", direction: "outgoing", text: "hello", media: [], errorCode: "30007", status: "undelivered", createdAt: "2026-04-13T12:00:00.000Z" });
+      expect(await sample("message.failed")).toEqual({ id: "AC-message", direction: "outgoing", text: "hello", errorCode: "30006", status: "failed", createdAt: "2026-04-13T12:00:00.000Z" });
+      expect((await q(`/webhooks/${w.id}/events/test`, { method: "POST", json: { eventType: "contact.note.created" } })).status).toBe(200);
       await q(`/webhooks/${w.id}`, { method: "DELETE" });
     } finally {
+      await rx.close();
+    }
+  });
+});
+
+describe("the sandbox's own address", () => {
+  const setTarget = (url: string | null) => srv.core.store.setWebhookTarget(srv.sandbox.id, "quo", url);
+  const setCurrent = (on: boolean) => srv.core.withLk(srv.sandbox.id, "quo", (lk) => void (lk.settings.currentWebhooks = on));
+  const sandboxSecret = () => srv.core.store.webhookConfig(srv.sandbox.id, "quo").secret;
+
+  it("gets the legacy event by default, and the 2026-03-30 event, signed the Standard Webhooks way, once currentWebhooks is on", async () => {
+    const rx = await receiver();
+    setTarget(`${rx.url}/sandbox`);
+    try {
+      expect(srv.core.apps.get("quo")!.settings!()).toEqual({ currentWebhooks: false });
+      const legacy = (await body(await send([DANA], "The old way"))).data;
+      const old = (await waitFor(() => rx.hits.find((h) => eventOf(h).data.object?.id === legacy.id), 4000)) as Hit;
+      expect(eventOf(old)).toMatchObject({ type: "message.delivered", data: { object: { status: "delivered" } } });
+      expect(typeof old.headers["openphone-signature"]).toBe("string");
+      expect(old.headers["webhook-signature"]).toBeUndefined();
+
+      setCurrent(true);
+      // A hook at the very same address still gets its own delivery, signed with its own key.
+      const w = await makeHook(`${rx.url}/sandbox`, ["message.delivered", "message.undelivered"]);
+      const id = addPhone("+15550104455", "Lee Park").id;
+      setPhone(id, { nextOutcome: "fails" });
+      const m = (await body(await send(["+15550104455"], "The new way"))).data;
+      const hits = (await waitFor(() => {
+        const mine = rx.hits.filter((h) => eventOf(h).data.resource?.id === m.id);
+        return mine.length >= 2 ? mine : null;
+      }, 4000)) as Hit[];
+      await new Promise((r) => setTimeout(r, 100));
+      // Nothing legacy about this text went anywhere.
+      expect(rx.hits.filter((h) => eventOf(h).data.object?.id === m.id)).toEqual([]);
+      expect(hits).toHaveLength(2);
+      for (const h of hits) {
+        expect(eventOf(h)).toMatchObject({ apiVersion: "2026-03-30", type: "message.undelivered", data: { resource: { status: "undelivered", errorCode: "30003", media: [] } } });
+        expect(h.headers["openphone-signature"]).toBeUndefined();
+      }
+      // One event, one id; two deliveries, each with its own webhook-id and key.
+      expect(eventOf(hits[0]!).id).toBe(eventOf(hits[1]!).id);
+      expect(hits[0]!.headers["webhook-id"]).not.toBe(hits[1]!.headers["webhook-id"]);
+      expect(hits.filter((h) => verified(h, sandboxSecret()))).toHaveLength(1);
+      expect(hits.filter((h) => verified(h, w.key))).toHaveLength(1);
+      await q(`/webhooks/${w.id}`, { method: "DELETE" });
+
+      // A customer's reply goes the same way.
+      const phone = addPhone("+15550104456", "Robin Vale");
+      await reply(phone.id, { text: "On my way" });
+      const received = (await waitFor(() => rx.hits.find((h) => eventOf(h).type === "message.received" && eventOf(h).data.resource?.text === "On my way"), 4000)) as Hit;
+      expect(verified(received, sandboxSecret())).toBe(true);
+    } finally {
+      setCurrent(false);
+      setTarget(null);
       await rx.close();
     }
   });

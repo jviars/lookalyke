@@ -3,7 +3,7 @@ import type { Context } from "hono";
 import { defineApp, DOT, json, lkOf, type FakeApp, type FakeContext, type Lk, type SavedRecordDto } from "../../define-app.js";
 import { randomBase62 } from "../../ids.js";
 import { fileNameFor, mimeOf, parseFileName, placeholderFor, renderImage } from "./images.js";
-import { checkInput, describeRun, inlineFiles, MODELS, modelFor, runModel, scrub, summarize, unitLabel, usd, type FieldError, type ModelInfo, type RunResult } from "./models.js";
+import { checkInput, describeRun, inlineFiles, MODELS, modelFor, runModel, SAM3_MAX_MASKS, scrub, summarize, unitLabel, usd, type FieldError, type ModelInfo, type RunResult } from "./models.js";
 import { freshState, MAX_REQUESTS, MAX_UPLOADS, statusOf, type FalRequest, type FalState } from "./state.js";
 
 type S = FalState;
@@ -66,7 +66,8 @@ function falError(status: number, message: string, c: Context): Response {
   const wrong = /^Invalid API key/.test(message);
   if (t.kind === "api") return platform(status, missing ? "API key authentication required" : wrong ? "Invalid API key" : message);
   if (missing) return detail(401, t.kind === "rest" ? "Authorization header is required" : `Cannot access application "${appOf(t.path)}". Authentication is required to access this application.`);
-  if (wrong) return detail(401, "invalid key credentials");
+  // rest.fal.ai words a key it doesn't know differently from fal.run and queue.fal.run.
+  if (wrong) return detail(401, t.kind === "rest" ? "No user found for Key ID and Secret" : "invalid key credentials");
   return detail(status, message);
 }
 
@@ -88,8 +89,13 @@ const hostOf = (u: string) => {
 };
 const hash32 = (s: string) => createHash("sha256").update(s).digest().readUInt32BE(0);
 const shortId = (id: string) => `${id.slice(0, 8)}\u2026`;
-/** fal's queue URLs name the app (owner and alias) only, not the rest of the endpoint path. */
-const queueBase = (endpoint: string) => endpoint.split("/").slice(0, 2).join("/");
+/** The namespaces an endpoint id may start with (the official client's ENDPOINT_NAMESPACES): workflows/owner/alias. */
+const NAMESPACES = ["workflows", "comfy"];
+/** fal's queue URLs name the app (owner and alias, after a namespace if there is one) only, not the rest of the endpoint path. */
+const queueBase = (endpoint: string) => {
+  const parts = endpoint.split("/");
+  return parts.slice(0, NAMESPACES.includes(parts[0]!) ? 3 : 2).join("/");
+};
 
 const SAVED = { linkLabel: "See the saved requests", to: "/services/fal" };
 
@@ -216,7 +222,8 @@ function requestView(lk: Lk<S>, r: FalRequest, logs: boolean) {
   const log = logs ? logsOf(r, st) : null;
   if (st === "IN_QUEUE") return { ...common, queue_position: 0, logs: log, metrics: {} };
   if (st === "IN_PROGRESS") return { ...common, logs: log, metrics: {} };
-  const failed = r.cancelled ? { error: "Request cancelled", error_type: "cancelled" } : r.error ? { error: `Invalid status code: ${r.error.status}`, error_type: "http_error" } : {};
+  // error_type is one of fal's request error types (docs: model-apis/request-errors); a cancelled request is client_cancelled.
+  const failed = r.cancelled ? { error: "Request cancelled", error_type: "client_cancelled" } : r.error ? { error: `Invalid status code: ${r.error.status}`, error_type: "http_error" } : {};
   return { ...common, logs: log, metrics: r.cancelled || r.error ? {} : { inference_time: r.seconds }, ...failed };
 }
 
@@ -335,6 +342,13 @@ function queueRoute(c: Context, lk: Lk<S>, t: Target): Response | Promise<Respon
   const parts = t.path.split("/").filter(Boolean);
   const at = parts.indexOf("requests");
   if (at >= 2 && parts[at + 1]) {
+    // "These URLs use only the owner and the app (`fal-ai/flux`), not the full model ID. A URL that contains the
+    // endpoint path, for example `fal-ai/flux/schnell/requests/...`, returns `405`." (fal's queue docs)
+    if (at !== (NAMESPACES.includes(parts[0]!) ? 3 : 2)) {
+      const asked = parts.slice(0, at).join("/");
+      lk.note({ sentence: `Your app asked fal about a request with the whole model id in the address (${asked})`, title: "Wrong queue address", why: { text: `fal's queue addresses name only the owner and the app: use ${queueBase(asked)}/requests/\u2026, or the status_url, response_url and cancel_url fal gave when the request was submitted.`, ...SAVED }, attention: true, tag: "ai" });
+      return detail(405, "Method Not Allowed");
+    }
     const id = parts[at + 1]!;
     const tail = parts.slice(at + 2).join("/");
     if (tail === "status" && method === "GET") return queueStatus(lk, id, t.query);
@@ -354,7 +368,8 @@ function queueRoute(c: Context, lk: Lk<S>, t: Target): Response | Promise<Respon
 
 const EXT_OF: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif", "application/pdf": "pdf", "text/plain": "txt", "application/json": "json", "video/mp4": "mp4", "audio/mpeg": "mp3", "audio/wav": "wav" };
 
-async function initiateUpload(c: Context, lk: Lk<S>): Promise<Response> {
+/** POST rest.fal.ai/storage/upload/initiate (one PUT follows) or /initiate-multipart (part PUTs and a complete follow). */
+async function initiateUpload(c: Context, lk: Lk<S>, multipart = false): Promise<Response> {
   const { input } = await readInput(c);
   const b = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
   const type = typeof b.content_type === "string" && b.content_type ? b.content_type : "application/octet-stream";
@@ -365,11 +380,33 @@ async function initiateUpload(c: Context, lk: Lk<S>): Promise<Response> {
   st.uploads[id] = { name, type, size: 0, at: lk.now() };
   const ids = Object.keys(st.uploads);
   for (const old of ids.slice(0, Math.max(0, ids.length - MAX_UPLOADS))) delete st.uploads[old];
-  lk.note({ sentence: `Asked fal for an address to upload ${name} to`, title: "Start a fal upload", tag: "ai" });
+  lk.note({ sentence: `Asked fal for an address to upload ${name} to${multipart ? " in parts" : ""}`, title: "Start a fal upload", tag: "ai" });
   return json({ file_url: `${lk.appUrl}/files/${lk.sandbox.id}/${id}.${ext}`, upload_url: `${lk.appUrl}/storage/upload/${lk.sandbox.id}/${id}` }, 200);
 }
 
 const kb = (n: number) => (n < 1024 ? `${n} bytes` : n < 1024 * 1024 ? `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
+
+/**
+ * A multipart upload, the way the official client sends a file over 90 MB: PUT <upload_url>/<part number> for each
+ * part (the answer carries the part's etag, in the body and as a header), then POST <upload_url>/complete with
+ * { parts: [{ partNumber, etag }] }. Like a one-shot upload, only the file's name, type and size are kept.
+ */
+async function acceptPart(c: Context, lk: Lk<S>, id: string, step: string): Promise<Response> {
+  const rec = uploadOf(lk, id);
+  const body = Buffer.from(await c.req.arrayBuffer());
+  if (!rec) {
+    lk.note({ sentence: "Someone uploaded to an address fal never handed out", title: "Upload to fal", why: { text: "Start the upload with fal.storage.upload (or POST /storage/upload/initiate-multipart) first.", ...SAVED }, tag: "ai", attention: true });
+    return detail(404, "Upload not found");
+  }
+  if (step === "complete") {
+    lk.note({ sentence: `Finished uploading ${rec.name} (${kb(rec.size)}) to fal in parts`, title: "Upload to fal", tag: "ai" });
+    return json({}, 200);
+  }
+  rec.size += body.length;
+  const etag = createHash("md5").update(body).digest("hex");
+  lk.note({ sentence: `Uploaded part ${step} of ${rec.name} (${kb(body.length)}) to fal`, title: "Upload to fal", tag: "ai" });
+  return json({ etag }, 200, { etag: `"${etag}"` });
+}
 
 async function acceptUpload(c: Context, lk: Lk<S>, id: string): Promise<Response> {
   const rec = uploadOf(lk, id);
@@ -426,7 +463,7 @@ function modelEntry(lk: Lk<S>, m: ModelInfo) {
       model_url: `${lk.appUrl}/${m.id}`,
       license_type: "commercial",
       date: "2025-01-15T12:00:00.000Z",
-      group: m.group,
+      ...(m.group ? { group: m.group } : {}),
       highlighted: false,
       kind: "inference",
       pinned: false,
@@ -440,8 +477,19 @@ function platformRoute(c: Context, lk: Lk<S>, t: Target): Response | Promise<Res
   const method = c.req.method;
   const path = t.path.replace(/\/+$/, "");
   const q = t.query;
+  // GET /v1/meta: where fal's webhooks come from. This fake sends them itself, from this machine.
+  if (path === "/v1/meta" && method === "GET") {
+    lk.note({ sentence: "Asked fal which addresses its webhooks come from", title: "Read fal's webhook addresses", tag: "ai" });
+    return json({ webhook_ip_ranges: ["127.0.0.1/32", "::1/128"] });
+  }
   if (path === "/v1/models" && method === "GET") {
     const wanted = ids(q);
+    // Asked for by id, every id has to exist: fal answers 404 "Endpoint(s) not found" if any does not.
+    const unknown = wanted.filter((id) => !MODELS.some((m) => m.id === id));
+    if (unknown.length) {
+      lk.note({ sentence: `Looked up ${unknown.join(", ")} in fal's model list, which doesn't have ${unknown.length === 1 ? "it" : "them"}`, title: "List fal models", why: { text: `This fake's model list has ${MODELS.length} models. Any other id still runs, with a generic answer, but can't be looked up.`, ...SAVED }, tag: "ai" });
+      return platform(404, "Endpoint(s) not found");
+    }
     const text = q.get("q")?.toLowerCase();
     let list = MODELS.filter((m) => (!wanted.length || wanted.includes(m.id)) && (!q.get("category") || m.category === q.get("category")) && (!q.get("status") || q.get("status") === "active") && (!text || `${m.id} ${m.name} ${m.description}`.toLowerCase().includes(text)));
     const limit = Math.max(1, Math.min(100, Number(q.get("limit")) || 20));
@@ -508,9 +556,12 @@ export default defineApp<S>({
   events: ["request.completed", "request.failed"],
 
   // Pictures and uploads are public on fal's CDN: they carry no key. The sandbox is named in the address.
+  // The model list (GET /v1/models) and /v1/meta are public at fal too: with no key they are answered by the oldest
+  // sandbox, since the list is the same for every one. A key that is sent is still checked.
   open: {
-    match: (method, path) => ((method === "GET" || method === "HEAD") && /^\/files\/[^/]+\/[^/]+$/.test(path)) || ((method === "PUT" || method === "POST") && /^\/storage\/upload\/[^/]+\/[^/]+$/.test(path)),
-    sandboxId: ({ path }) => path.split("/")[path.startsWith("/files/") ? 2 : 3] ?? null,
+    match: (method, path) =>
+      ((method === "GET" || method === "HEAD") && /^\/files\/[^/]+\/[^/]+$/.test(path)) || ((method === "PUT" || method === "POST") && /^\/storage\/upload\/[^/]+\/[^/]+(\/(\d+|complete))?$/.test(path)) || (method === "GET" && /^\/v1\/(models|meta)\/?$/.test(path)),
+    sandboxId: ({ path, sandboxes }) => (path.startsWith("/v1/") ? (sandboxes[0]?.id ?? null) : (path.split("/")[path.startsWith("/files/") ? 2 : 3] ?? null)),
   },
 
   routes(app: FakeApp) {
@@ -524,6 +575,8 @@ export default defineApp<S>({
       if (file && (method === "GET" || method === "HEAD") && !c.req.header("x-fal-target-url")) return serveFile(lk, decodeURIComponent(file[1]!));
       const up = /^\/storage\/upload\/[^/]+\/([^/]+)$/.exec(pathname);
       if (up && (method === "PUT" || method === "POST") && !c.req.header("x-fal-target-url")) return acceptUpload(c, lk, up[1]!);
+      const part = /^\/storage\/upload\/[^/]+\/([^/]+)\/(\d+|complete)$/.exec(pathname);
+      if (part && (part[2] === "complete" ? method === "POST" : method === "PUT") && !c.req.header("x-fal-target-url")) return acceptPart(c, lk, part[1]!, part[2]!);
 
       const t = targetOf(c);
       if (!t) {
@@ -535,6 +588,7 @@ export default defineApp<S>({
           return platformRoute(c, lk, t);
         case "rest":
           if (t.path === "/storage/upload/initiate" && method === "POST") return initiateUpload(c, lk);
+          if (t.path === "/storage/upload/initiate-multipart" && method === "POST") return initiateUpload(c, lk, true);
           lk.note({ sentence: `Your app asked fal's storage for something this fake doesn't have (${method} ${t.path})`, title: "Unknown fal request", attention: true, tag: "ai" });
           return detail(404, "Not Found");
         case "queue":
@@ -620,15 +674,18 @@ export default defineApp<S>({
   },
 
   notes: [
-    "Three ways in. (1) Direct REST: `POST <address>/fal/<owner>/<model>` runs a model and answers when done; `POST <address>/fal/queue/<owner>/<model>` queues it, then `GET /fal/queue/<owner>/<model>/requests/<id>/status` (add `?logs=1`), `GET .../requests/<id>` for the result, `PUT .../requests/<id>/cancel`. (2) The official @fal-ai/client in its proxy mode: `fal.config({ credentials: <key>, proxyUrl: { url: \"<address>/fal\", when: \"always\" } })`. Without `when: \"always\"` the client only uses its proxy in a browser. The client still sends `Authorization: Key <key>` to the proxy, and names the real fal address in `x-fal-target-url` (fal.run, queue.fal.run, rest.fal.ai, api.fal.ai), which is what Lookalyke routes by. (3) The platform API: `GET /fal/v1/models`, `GET /fal/v1/models/pricing?endpoint_id=...`, `POST /fal/v1/models/pricing/estimate`.",
+    "Three ways in. (1) Direct REST: `POST <address>/fal/<owner>/<model>` runs a model and answers when done; `POST <address>/fal/queue/<owner>/<model>` queues it, then `GET /fal/queue/<owner>/<app>/requests/<id>/status` (add `?logs=1`), `GET .../requests/<id>` for the result, `PUT .../requests/<id>/cancel`. (2) The official @fal-ai/client in its proxy mode: `fal.config({ credentials: <key>, proxyUrl: { url: \"<address>/fal\", when: \"always\" } })`. Without `when: \"always\"` the client only uses its proxy in a browser. The client still sends `Authorization: Key <key>` to the proxy, and names the real fal address in `x-fal-target-url` (fal.run, queue.fal.run, rest.fal.ai, api.fal.ai), which is what Lookalyke routes by. (3) The platform API: `GET /fal/v1/models`, `GET /fal/v1/models/pricing?endpoint_id=...`, `POST /fal/v1/models/pricing/estimate`, `GET /fal/v1/meta`.",
     "Through the proxy, Activity shows the path as just \u201c/\u201d: the real path is in the header. The plain-English line says what happened.",
-    "Models answer with made-up but steady output: the same input always gives the same seed, pictures and price. A text-to-image model (fal-ai/flux/dev and its kin, fast-sdxl, recraft, ideogram, imagen4, nano-banana) answers { images: [{ url, width, height, content_type }], timings, seed, has_nsfw_concepts, prompt } and honours image_size, num_images, seed and output_format. Segment Anything answers a mask image. An editing, background-removal or upscaling model answers { image }. Any other model id answers { output, seed, timings }.",
-    "SAM 3 returns as many masks as max_masks asks for, up to 40 (fal's own ceiling for max_masks isn't recorded here; 40 is what Crewtavo asks for).",
+    "Queue addresses name the owner and the app only (`fal-ai/flux`, not `fal-ai/flux/dev`), as the status_url, response_url and cancel_url of a submit do. An address with the whole model id in it (`.../fal-ai/flux/dev/requests/<id>/status`) answers 405, as at fal. The `workflows/` and `comfy/` namespaces keep their three parts (`workflows/<owner>/<app>`).",
+    "Models answer with made-up but steady output, in the shape each model's own schema at fal gives: the same input always gives the same seed, pictures and price. The FLUX models (flux/dev, flux/schnell, flux-pro, flux-lora, kontext) and fal-ai/fast-sdxl answer { images: [{ url, width, height, content_type }], timings, seed, has_nsfw_concepts, prompt }; Ideogram { images, seed }; Recraft V3 { images }; Nano Banana { description, images }; Segment Anything 2 and Bria background removal { image }; the Clarity upscaler { image, seed, timings }. They honour image_size (a preset, or any width and height from 1 to 14142), num_images (up to 4; up to 8 on fast-sdxl and ideogram/v3; Recraft V3 has none), seed and output_format. Any other model id answers { output, seed, timings }.",
+    `SAM 3 (fal-ai/sam-3/image) answers { image, masks, metadata }, plus scores and boxes when asked for. With return_multiple_masks it returns as many masks as max_masks asks for (3 when not given). fal's documented maximum for max_masks is ${SAM3_MAX_MASKS}: a larger number, such as the 40 Crewtavo asks for, answers 422 less_than_equal here, as fal's schema says the real model does. \`prompt\` is the text prompt; \`text_prompt\`, which fal has deprecated, is still accepted.`,
+    "output_format is jpeg or png, and also webp on Nano Banana and Segment Anything, as at fal. Lookalyke draws no WebP: a picture asked for as webp is answered as a PNG (content_type image/png).",
     "The picture addresses point back at this fake (`<address>/fal/files/<sandbox>/<name>`), need no key (like fal's public CDN) and are real, decodable PNG or JPEG files of the size the answer claims (drawn at most 2048 pixels wide or tall). They are gradients, and masks are a white shape on black: not what the prompt describes.",
-    "A model that needs input (prompt, image_url, ...) answers 422 { detail: [{ loc, msg, type }] } when it is missing, as at fal. Through the queue the job is accepted first and the 422 comes with the result (and the webhook says ERROR), also as at fal. A missing key is 401 \u201cAuthentication is required\u201d, a wrong one 401 \u201cinvalid key credentials\u201d; the platform API answers { error: { type, message } }.",
-    "The queue is as fast as the \u201cdelay per request\u201d setting (delayMs, default 0): a job waits in IN_QUEUE for the first quarter of it, then IN_PROGRESS, then COMPLETED. With 0 the first status check already says COMPLETED. A job can only be canceled before it is done.",
+    "A model that needs input (prompt, image_url, ...) answers 422 { detail: [{ loc, msg, type }] } when it is missing, as at fal. Through the queue the job is accepted first and the 422 comes with the result (and the webhook says ERROR), also as at fal. A missing key is 401 \u201cAuthentication is required\u201d, a wrong one 401 \u201cinvalid key credentials\u201d (\u201cNo user found for Key ID and Secret\u201d on rest.fal.ai); the platform API answers { error: { type, message } }.",
+    "The queue is as fast as the \u201cdelay per request\u201d setting (delayMs, default 0): a job waits in IN_QUEUE for the first quarter of it, then IN_PROGRESS, then COMPLETED. With 0 the first status check already says COMPLETED. A job can only be canceled before it is done; a canceled job's status carries error_type \"client_cancelled\".",
     "`fal_webhook` on a queue submit posts { request_id, gateway_request_id, status: \"OK\" | \"ERROR\", payload } to that address when the job is done, signed with the sandbox's signing secret under fal's header names (HMAC-SHA256 where fal uses ED25519, so fal's own verification code won't accept it).",
-    "Uploads (`fal.storage.upload`) answer an upload address and a file address on this fake. Lookalyke keeps a record of the file (name, size, type), not its bytes: downloading it gives back a placeholder picture. Prices come from a small table (flux/dev $0.025 and flux/schnell $0.003 per megapixel, rounded up per picture, and a handful of per-image models); a model not in it has no price.",
+    "Uploads (`fal.storage.upload`) answer an upload address and a file address on this fake, in one PUT or, for a file over 90 MB, in parts (`/storage/upload/initiate-multipart`, a PUT per part, then `/complete`). Lookalyke keeps a record of the file (name, size, type), not its bytes: downloading it gives back a placeholder picture.",
+    "The platform API: `GET /v1/models` and `GET /v1/meta` need no key, as at fal (a key that is sent is still checked; with none, the oldest sandbox answers). Looking a model up by `endpoint_id` answers 404 \u201cEndpoint(s) not found\u201d when the list doesn't have it. `/v1/meta` names this machine (127.0.0.1) as where webhooks come from. Names, groups and prices are fal's as of 2026-11-27 (flux/dev $0.025 and flux/schnell $0.003 per megapixel, rounded up per picture; Nano Banana $0.0398 per image; SAM 3 $0.005 per request; and a handful more); fal bills Stable Diffusion XL and SAM 2 per compute second, so their prices here are stand-ins; a model not in the list has no price.",
   ],
 });
 

@@ -1,6 +1,91 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (November 27, 2026)
+
+**Six new fakes, built on emulate 0.15.0's plugins** (27 apps in all), each with its sign-in pages, webhooks, Activity
+sentences, Saved data, seed data and triggers added in Lookalyke, and their shapes checked against each vendor's current
+documentation:
+
+- **AWS** (`/aws`): S3, SQS, STS, IAM, KMS and Cognito (user pools, hosted UI, identity pools). Requests are checked
+  with real Signature V4 (headers, presigned URLs, presigned POST policies, signed chunks), with the sandbox's public key
+  as the access key ID and its secret key as the secret access key. One `AWS_ENDPOINT_URL` serves every client. Also:
+  aws-chunked uploads and checksums, a per-sandbox account ID and Cognito IDs, temporary keys that sign, SQS batches
+  and long polling. Not covered: S3 multipart, versioning and policies; SQS FIFO; KMS data keys; Cognito SRP and MFA.
+- **Slack** (`/slack`): the Web API, Events API and interactivity through the webhook engine (signed with
+  `X-Slack-Signature`, retries with `X-Slack-Retry-Num`), incoming webhooks, slash commands, OAuth v2 install, and Sign
+  in with Slack. `files.upload` (retired by Slack on November 12, 2025) answers `method_deprecated`.
+- **Microsoft** (`/microsoft`): Entra ID v2.0 sign-in for every tenant form (`common`, `organizations`, `consumers`, a
+  tenant ID or domain), MSAL, client credentials, AADSTS errors, and Graph's `/me` and `/users`.
+- **Apple** (`/apple`): Sign in with Apple with ES256 client secrets signed with the sandbox's `.p8` key, `form_post`,
+  the first-sign-in `user` object, Hide My Email, and server-to-server notifications as triggers.
+- **Okta** (`/okta`): users, groups and apps over `SSWS` or OAuth-scoped tokens, Sign in with Okta on the org and
+  default servers (PKCE, refresh with `offline_access`, `private_key_jwt`), `limit`/`after` paging and search, and Event
+  Hooks with their verification step.
+- **MongoDB Atlas** (`/mongodb-atlas`): the Administration API v2 with HTTP Digest and service accounts, dated
+  `Accept` versions, organizations, projects, clusters and database users in Atlas's shapes, and alert webhooks with
+  `X-MMS-Signature`. The Data API, which MongoDB retired on September 30, 2025, still answers and says it is retired.
+
+Shared changes: two new key extractors (`aws-sigv4`, `digest-user`); Basic credentials are also tried form-decoded
+(openid-client and Auth.js send `lk%5Fsecret%5F...`); an app can read what your app answered a webhook
+(`deliveryStatus(id).responseBody`); a browser form upload's text fields reach `open.sandboxId`. The dashboard has a
+"Storage and data" category.
+
+An audit of all 21 fakes against each service's current documentation (November 27, 2026). Changes an app can notice:
+
+- **Built on emulate 0.15.0** (was 0.14.0). Gemini's `generateContent` is now emulate's own implementation instead of
+  a translation layer here, and OpenAI images (`/v1/images/generations`, `/edits`) and audio (`/v1/audio/speech`,
+  `/transcriptions`, `/translations`) are answered by it. `@linear/sdk` 104 is what the Linear tests use.
+- **ABC Supply follows ABC's public API docs** (apidocs.abcsupply.com), which replaces several shapes that had been
+  modelled or taken from Crewtavo's client. Orders are placed as a list and answered `202` with confirmation numbers;
+  order status names are ABC's (`Requested`, `Scheduled`, `Delivered`, `Canceled`, `In Progress`, `Picked Up`);
+  `ORDER_UPDATE` webhooks are registered at `/api/notification/v2/webhooks` and carry their secret in `Authorization`;
+  tokens last 30 minutes; the authorization code flow and refresh tokens work. Items no longer carry `uom`,
+  `unitPrice`, `available` or `branchAvailability` (prices come from the Pricing API, stock from
+  `/api/product/v1/availability/items/{itemNumber}/branches`), `familyItems[].color` is a string, unit roles are lower
+  case, the bundle and carton codes are `BD` and `CT`, and pricing requires `shipToNumber` and `purpose`. The update and
+  cancel routes the fake had invented are gone.
+- **QuickBooks webhooks use Intuit's CloudEvents format** by default (an array of `qbo.<entity>.<event>.v1` events).
+  The `legacyWebhooks` setting brings back `eventNotifications`. A payment is voided with
+  `?operation=update&include=void`; voiding an invoice un-applies its payments; query faults use Intuit's codes
+  (4000, 4001, 1040); `Id` filters take only `=` and `IN`; the OAuth discovery document and refresh-token expiry
+  follow Intuit's.
+- **Linear works with the official SDK's typed calls**: fields, arguments and filters this fake does not have are left
+  out of a query (and named in Activity) instead of failing the whole request. A retried or re-sent webhook carries a
+  fresh `webhookTimestamp`, so `LinearWebhookClient` accepts it. Token revocation, PKCE refresh and token errors follow
+  Linear's.
+- **Clerk** session tokens verify with `@clerk/backend` (`verifyToken`, `authenticateRequest`) and carry version 2
+  claims; every `*_at` is in milliseconds; organization metadata, bulk invitations and user-list filters work. Connect
+  no longer offers the sandbox's public key as a publishable key (it never was one) and names the variable the SDK
+  reads, `CLERK_WEBHOOK_SIGNING_SECRET`.
+- **GitHub** treats pull requests as issues, pings a new hook, fills push commits, answers `/versions` as GitHub does
+  today and refuses an `X-GitHub-Api-Version` it doesn't know.
+- **Cloudflare** DNS records no longer carry `zone_id`, `zone_name` or `locked` (removed by Cloudflare in 2024), and a
+  record's type can't be changed in place (ended June 30, 2026).
+- **Meta** answers Graph API v21.0 through v27.0 as themselves, an expired or missing version as v21.0, and a version
+  that doesn't exist with a 400, as graph.facebook.com does. Instagram carousels and stories publish as Meta documents
+  them; posts can be scheduled up to 75 days ahead; publishing and token errors use Meta's codes.
+- **Google** userinfo answers each API version's own names (`id` and `verified_email` on v1 and v2, `sub` and
+  `email_verified` on OpenID Connect), `locale` is gone as at Google, and the sign-in redirect carries `iss`.
+- **Stripe** knows every card and `pm_card_…`/`tok_…` name on Stripe's testing page; events are rendered at the account
+  or endpoint API version; `payment_method_types` is refused from 2026-09-30 with Stripe's code; search takes both
+  metadata quote styles. **Square** keeps a declined payment as `FAILED`, sends its delivery headers, and requires a
+  `version` on catalog updates. **PayPal** captures answer the minimal body unless `Prefer: return=representation`,
+  replays answer `200`, and reauthorizing makes a new authorization. **Twilio** signs callback URLs without their
+  fragment, honours the Calls and number-purchase magic numbers, and answers 21604 for a text with no `To`.
+- **Mailgun** answers the Logs API (`POST /v1/analytics/logs`, what `mg.logs.list` calls); a wrong key gets the body
+  api.mailgun.net gives for that route. **Quo** takes `contact.note.*` webhook events and `include=businessHours`,
+  answers errors as api.quo.com does, and has a `currentWebhooks` setting that sends the sandbox's own address the
+  2026-03-30 event (off by default; Quo is retiring the legacy format).
+- **OpenAI, Anthropic, Gemini and fal** list today's models (Anthropic's are full `ModelInfo` objects). OpenAI answers
+  `/v1/embeddings`. Anthropic accepts `role: "system"` messages, answers the documented `Message` and `usage` fields,
+  and refuses `temperature`, `top_p` and `top_k` on `anthropic-version` 2026-10-21 and later. fal's SAM 3 takes at most
+  32 masks, which is fal's limit (it took 40); several models follow fal's published input and output schemas.
+- **Zoho Books** checks `CREATE` scope on every POST and names token errors as Zoho does. **Lob** letters leave out
+  template ids when no template was used. **Resend** leaves out fields that aren't set instead of sending `null`.
+  **Vercel** answers match its API description (required fields are there, absent ones are left out).
+- Conformance now covers eleven services (Quo and Mailgun were added) and all of them pass with no unexplained
+  difference. CI requires the six whose descriptions are pinned to a commit (Stripe, Square, Twilio, Cloudflare, Lob,
+  Resend) and audits the other five, whose descriptions are published at addresses that can change.
 
 - `lookalyke listen`: a hosted copy's webhooks for your own machine (`localhost`, private addresses) go to the app on
   your laptop through a connection the listener opens, signatures and bytes unchanged, with no tunnel. Without a
@@ -8,11 +93,10 @@
   `--forward-to` sends everything to one address. The dashboard shows a waiting webhook's command to copy, the command
   under "Webhooks go to" in Connect, and "listening" beside the sandbox while one is connected.
 
-- ABC Supply answers exactly what Crewtavo's client reads (it works against ABC's real API): the single item uses
-  ABC's names (`itemDescription`, `supplierName`, `familyName`, `color.name`, `uoms` with their role, `familyItems`),
-  price lines carry `status: { code: "OK" }` (or `"Error"` with a message) and echo `shipToNumber`, and Connect shows
-  a Client ID and Client secret. Google's `POST /revoke` and `GET /tokeninfo` answer an unknown token with Google's own
-  `invalid_token` instead of asking for a key.
+- ABC Supply's single item uses ABC's names (`itemDescription`, `supplierName`, `familyName`, `color.name`, `uoms`
+  with their role, `familyItems`), price lines carry `status: { code: "OK" }` (or `"Error"` with a message) and echo
+  `shipToNumber`, and Connect shows a Client ID and Client secret. Google's `POST /revoke` and `GET /tokeninfo` answer
+  an unknown token with Google's own `invalid_token` instead of asking for a key.
 - Quo answers its current API (`Quo-Api-Version: 2026-03-30`) next to the legacy v1, on the same account and texts:
   phone numbers and their members, users, sending and listing texts, calls (an empty list), and webhooks made with
   `POST /webhooks` (change, rotate, test, delete). Those webhooks get 2026-03-30 events, including
@@ -23,9 +107,7 @@
 - QuickBooks revokes at Intuit's `/v2/oauth2/tokens/revoke` (and still `/oauth2/v1/tokens/revoke`).
 - Google answers `POST /revoke` (token in the body or query string) and `GET /tokeninfo`, as oauth2.googleapis.com does.
 - Meta's `content_publishing_limit` answers `config.quota_total`, and `DELETE /{user-id}/permissions` disconnects the app.
-- ABC Supply answers account search, item search, frequent and recent items, and item pictures, shaped from
-  Crewtavo's client (ABC's docs aren't public).
-- fal's SAM 3 returns up to 40 masks (was 10).
+- ABC Supply answers account search, item search, frequent and recent items, and item pictures.
 
 ## 0.1.0
 

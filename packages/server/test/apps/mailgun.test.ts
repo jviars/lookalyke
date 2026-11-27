@@ -70,24 +70,43 @@ afterAll(async () => {
 });
 
 describe("Mailgun: keys and errors in Mailgun's own shape", () => {
-  it("a wrong key, no key, or a user name other than api is 401 with the body Forbidden", async () => {
-    const wrong = await jcall(`/v3/domains`, { auth: basic("api", "lk_secret_deadbeefdeadbeef") });
-    expect(wrong.status).toBe(401);
-    expect(wrong.text).toBe("Forbidden");
-    const none = await jcall(`/v3/domains`, { auth: "none" });
-    expect([none.status, none.text]).toEqual([401, "Forbidden"]);
+  it("a wrong key, no key, or a user name other than api is 401, with the body Mailgun gives on that path", async () => {
+    const wrongKey = basic("api", "lk_secret_deadbeefdeadbeef");
+    const refused = async (p: string, auth: string, init: Parameters<typeof call>[1] = {}) => {
+      const r = await call(p, { ...init, auth });
+      expect(r.status, p).toBe(401);
+      expect(r.headers.get("www-authenticate")).toBe('Basic realm="MG API"');
+      return [r.headers.get("content-type"), await r.text()];
+    };
+    // Domains, webhooks, routes, account stats, validation and logs: { message: "Invalid private key" }.
+    for (const p of ["/v3/domains", "/v4/domains", `/v3/domains/${DOMAIN}/webhooks`, "/v3/routes", "/v3/stats/total?event=accepted", "/v4/address/validate?address=a@b.co"]) expect(await refused(p, wrongKey), p).toEqual(["application/json", '{"message":"Invalid private key"}']);
+    expect(await refused("/v1/analytics/logs", wrongKey, { method: "POST", json: {} })).toEqual(["application/json", '{"message":"Invalid private key"}']);
+    // A domain's events, stats and suppression lists: { Error: "unauthorized" }.
+    for (const p of [`/v3/${DOMAIN}/events`, `/v3/${DOMAIN}/bounces`, `/v3/${DOMAIN}/complaints`, `/v3/${DOMAIN}/unsubscribes`, `/v3/${DOMAIN}/stats/total?event=accepted`]) expect(await refused(p, wrongKey), p).toEqual(["application/json", '{"Error":"unauthorized"}']);
+    // Sending, and reading a stored message: the plain word.
+    for (const p of [`/v3/${DOMAIN}/messages`, `/v3/${DOMAIN}/messages.mime`]) expect(await refused(p, wrongKey, { method: "POST", form: { to: "a@b.co" } }), p).toEqual(["text/plain; charset=utf-8", "Forbidden"]);
+    expect(await refused(`/v3/domains/${DOMAIN}/messages/abc`, wrongKey)).toEqual(["text/plain; charset=utf-8", "Forbidden"]);
+    // No Authorization header at all: { Error: "unauthorized" }, except when sending.
+    expect(await refused("/v3/domains", "none")).toEqual(["application/json", '{"Error":"unauthorized"}']);
+    expect(await refused(`/v3/${DOMAIN}/bounces`, "none")).toEqual(["application/json", '{"Error":"unauthorized"}']);
+    expect(await refused(`/v3/${DOMAIN}/messages`, "none", { method: "POST", form: { to: "a@b.co" } })).toEqual(["text/plain; charset=utf-8", "Forbidden"]);
+
     const user = await jcall(`/v3/domains`, { auth: basic("someone") });
-    expect([user.status, user.text]).toEqual([401, "Forbidden"]);
+    expect([user.status, user.json]).toEqual([401, { message: "Invalid private key" }]);
     expect(rows()[0]!.sentence).toBe("Mailgun turned away a request: its user name was not `api`");
     const bad = new Mailgun(FormData).client({ username: "api", key: "nope", url: base() });
-    await expect(bad.domains.list()).rejects.toMatchObject({ status: 401 });
+    await expect(bad.domains.list()).rejects.toMatchObject({ status: 401, details: "Invalid private key" });
+    await expect(bad.messages.create(DOMAIN, { from: "a@b.co", to: ["a@b.co"], subject: "x", text: "x" })).rejects.toMatchObject({ status: 401, details: "Forbidden" });
   });
 
-  it("a path the fake does not have is a 404, and Activity marks it", async () => {
-    const r = await jcall("/v3/lists/pages");
+  it("a path the fake does not have is a 404 in Mailgun's plain text, and Activity marks it", async () => {
+    const r = await call("/v3/lists/pages");
     expect(r.status).toBe(404);
-    expect(r.json).toEqual({ message: "Not Found" });
+    expect(r.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+    expect(await r.text()).toBe("404 page not found\n");
     expect(rows()[0]).toMatchObject({ attention: true, sentence: "Your app asked Mailgun for something this fake does not have (GET /v3/lists/pages)" });
+    // The Metrics API is not built.
+    expect((await call("/v1/analytics/metrics", { method: "POST", json: {} })).status).toBe(404);
   });
 
   it("Break things: Errors answers the chosen status in Mailgun's shape; Down drops the connection", async () => {
@@ -98,7 +117,7 @@ describe("Mailgun: keys and errors in Mailgun's own shape", () => {
       expect(r.json).toEqual({ message: expect.stringContaining("Break things") });
       srv.core.setBehavior(srv.sandbox.id, "mailgun", { mode: "errors", errorStatus: 401 });
       const forbidden = await jcall("/v3/domains");
-      expect([forbidden.status, forbidden.text]).toEqual([401, "Forbidden"]);
+      expect([forbidden.status, forbidden.json]).toEqual([401, { message: "Invalid private key" }]);
       await expect(mg.domains.list()).rejects.toMatchObject({ status: 401 });
       srv.core.setBehavior(srv.sandbox.id, "mailgun", { mode: "down" });
       await expect(call("/v3/domains")).rejects.toThrow();
@@ -162,7 +181,17 @@ describe("Mailgun: sending through the official SDK", () => {
     expect((await send({ from: "a@b.co", to: "a@b.co", subject: "x", text: "x" })).status).toBe(200);
     await expect(mg.messages.create(DOMAIN, { from: "a@b.co", subject: "x", text: "x" } as any)).rejects.toMatchObject({ status: 400, details: "'to' parameter is missing" });
     expect(sentences()[0]).toBe("Mailgun turned down a send: 'to' parameter is missing");
-    expect((await jcall("/v3/not_a_domain/messages", { method: "POST", form: { from: "a@b.co", to: "a@b.co", text: "x" } })).json).toEqual({ message: "Domain not found: not_a_domain" });
+    expect((await jcall("/v3/not_a_domain/messages", { method: "POST", form: { from: "a@b.co", to: "a@b.co", text: "x" } })).json).toEqual({ message: "Domain not found" });
+  });
+
+  it("a message goes to at most 1,000 recipients, to, cc and bcc together", async () => {
+    const people = (n: number, at: string) => Array.from({ length: n }, (_, i) => `r${i}@${at}`);
+    const send = (to: string[], cc: string[] = []) => jcall("/v3/batch.example.com/messages", { method: "POST", form: { from: "a@batch.example.com", to, cc, subject: "Batch", text: "x", "o:testmode": "yes" } });
+    expect((await send(people(1000, "a.example.com"))).status).toBe(200);
+    const over = await send(people(1000, "a.example.com"), ["one-more@example.com"]);
+    expect(over.status).toBe(400);
+    expect(over.json.message).toMatch(/^Too many recipients: a message can go to at most 1,000/);
+    expect(sentences()[0]).toMatch(/^Mailgun turned down a send: Too many recipients/);
   });
 
   it("test mode accepts the message and delivers nothing", async () => {
@@ -241,8 +270,121 @@ describe("Mailgun: the events log", () => {
     expect(sdkNext.items).toHaveLength(2);
     // another domain's events are not here
     expect((await events(DOMAIN, { recipient: "page1@example.com" })).items).toEqual([]);
-    expect((await jcall("/v3/unknown.example.com/events")).json).toEqual({ message: "Domain not found: unknown.example.com" });
+    expect((await jcall("/v3/unknown.example.com/events")).json).toEqual({ message: "Domain not found" });
     expect(sentences()).toContain("Read 4 events of pages.example.com");
+  });
+});
+
+describe("Mailgun: the Logs API, which replaces the deprecated events log", () => {
+  const logs = (json: Record<string, unknown>) => jcall("/v1/analytics/logs", { method: "POST", json });
+
+  it("mg.logs.list reads every domain's events in the Logs shape, with events, filters, sorting and page tokens", async () => {
+    const before = new Date(Date.now() - 60_000);
+    for (const n of [1, 2, 3]) await mg.messages.create("logs.example.com", { from: "Maple Crew <hello@logs.example.com>", to: [`log${n}@example.com`], subject: `Log ${n}`, text: "x", "o:tag": ["logs"], "v:order": String(n) });
+    await mg.messages.create("logs.example.com", { from: "hello@logs.example.com", to: ["bounced@example.org"], subject: "Log bounce", text: "x" });
+    const onDomain = { AND: [{ attribute: "domain", comparator: "=", values: [{ label: "logs.example.com", value: "logs.example.com" }] }] };
+
+    const all = await mg.logs.list({ start: before, filter: onDomain, include_totals: true });
+    expect(all.status).toBe(200);
+    expect(all.start).toBeInstanceOf(Date);
+    expect(all.end.getTime()).toBeGreaterThan(all.start.getTime());
+    expect(all.items).toHaveLength(8); // four accepted, three delivered, one failed
+    expect(all.pagination.total).toBe(8);
+    expect(all.aggregates).toEqual({});
+    // newest first unless asked otherwise
+    const times = all.items.map((i) => (i["@timestamp"] as unknown as Date).getTime());
+    expect(times).toEqual([...times].sort((a, b) => b - a));
+
+    const delivered: any = (await mg.logs.list({ start: before, events: ["delivered"], filter: { AND: [...onDomain.AND, { attribute: "recipient", comparator: "=", values: [{ label: "x", value: "log2@example.com" }] }] } })).items;
+    expect(delivered).toHaveLength(1);
+    expect(delivered[0]).toMatchObject({
+      id: expect.stringMatching(/^[0-9A-Za-z]{22}$/),
+      event: "delivered",
+      account: { id: expect.stringMatching(/^[0-9a-f]{24}$/) },
+      domain: { name: "logs.example.com" },
+      recipient: "log2@example.com",
+      "recipient-domain": "example.com",
+      "log-level": "info",
+      tags: ["logs"],
+      "user-variables": '{"order":"2"}',
+      envelope: { sender: "hello@logs.example.com", transport: "smtp", targets: "log2@example.com" },
+      message: { headers: { to: "log2@example.com", from: "Maple Crew <hello@logs.example.com>", subject: "Log 2" } },
+      "delivery-status": { code: 250, message: "OK", "attempt-no": 1, "mx-host": "mx.example.com", tls: true },
+      flags: { "is-authenticated": true, "is-system-test": false, "is-routed": false, "is-test-mode": false, "is-delayed-bounce": false, "is-callback": false, "is-webhook": false },
+      storage: { key: expect.any(String), url: [expect.stringContaining("/v3/domains/logs.example.com/messages/")] },
+    });
+    expect(delivered[0]["@timestamp"]).toBeInstanceOf(Date);
+    expect(delivered[0].timestamp).toBeUndefined();
+    expect(Object.keys(delivered[0]).some((k) => k.startsWith("_"))).toBe(false);
+
+    const failed: any = (await mg.logs.list({ start: before, events: ["failed"], filter: onDomain })).items;
+    expect(failed).toMatchObject([{ event: "failed", severity: "permanent", reason: "bounce", recipient: "bounced@example.org", "delivery-status": { code: 550 } }]);
+
+    // filters: != and contains, tags, and several values in one condition
+    const count = async (and: Array<{ attribute: string; comparator: string; values: string[] }>) =>
+      (await mg.logs.list({ start: before, filter: { AND: [...onDomain.AND, ...and.map((p) => ({ ...p, values: p.values.map((v) => ({ label: v, value: v })) }))] } })).items.length;
+    expect(await count([{ attribute: "event", comparator: "!=", values: ["accepted"] }])).toBe(4);
+    expect(await count([{ attribute: "recipient_domain", comparator: "=", values: ["example.org"] }])).toBe(2);
+    expect(await count([{ attribute: "subject", comparator: "contains", values: ["bounce"] }])).toBe(2);
+    expect(await count([{ attribute: "subject", comparator: "not contains", values: ["bounce"] }])).toBe(6);
+    expect(await count([{ attribute: "tag", comparator: "=", values: ["logs"] }])).toBe(6);
+    expect(await count([{ attribute: "recipient", comparator: "=", values: ["log1@example.com", "log3@example.com"] }])).toBe(4);
+    expect(await count([{ attribute: "severity", comparator: "=", values: ["permanent"] }])).toBe(1);
+    // another domain's events are in the account's log too, and not behind this domain's filter
+    expect((await mg.logs.list({ start: before })).items.length).toBeGreaterThan(8);
+
+    // pages: oldest first, three at a time, following the tokens
+    const page1 = await mg.logs.list({ start: before, filter: onDomain, pagination: { sort: "timestamp:asc", limit: 3 } });
+    expect(page1.items).toHaveLength(3);
+    expect(page1.items[0]!.event).toBe("accepted");
+    expect(page1.pagination.previous).toBeUndefined();
+    const page2 = await mg.logs.list({ start: before, filter: onDomain, pagination: { sort: "timestamp:asc", limit: 3, token: page1.pagination.next } });
+    const page3 = await mg.logs.list({ start: before, filter: onDomain, pagination: { sort: "timestamp:asc", limit: 3, token: page2.pagination.next } });
+    expect(page3.items).toHaveLength(2);
+    expect(page3.pagination.next).toBeUndefined();
+    expect(new Set([...page1.items, ...page2.items, ...page3.items].map((i) => i.id)).size).toBe(8);
+    const last = await mg.logs.list({ start: before, filter: onDomain, pagination: { sort: "timestamp:asc", limit: 3, token: page1.pagination.last } });
+    expect(last.items.map((i) => i.id)).toEqual(page3.items.map((i) => i.id));
+    const back = await mg.logs.list({ start: before, filter: onDomain, pagination: { sort: "timestamp:asc", limit: 3, token: page2.pagination.previous } });
+    expect(back.items.map((i) => i.id)).toEqual(page1.items.map((i) => i.id));
+    expect(sentences()).toContain("Read 3 of 8 log entries");
+  });
+
+  it("takes start, end and duration as Mailgun does, and says what is wrong with a query", async () => {
+    await mg.messages.create("window.example.com", { from: "a@window.example.com", to: ["w@example.com"], subject: "Window", text: "x" });
+    const mine = { AND: [{ attribute: "domain", comparator: "=", values: [{ label: "d", value: "window.example.com" }] }] };
+    // the last day by default; dates come back in the Logs API's RFC 2822 form
+    const day = await logs({ filter: mine });
+    expect(day.status).toBe(200);
+    expect(day.json.items).toHaveLength(2);
+    expect(day.json.start).toMatch(/^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} -0000$/);
+    expect(Date.parse(day.json.end) - Date.parse(day.json.start)).toBe(86_400_000);
+    expect(day.json.items[0]["@timestamp"]).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    expect(day.json.pagination).toEqual({ first: expect.any(String), last: expect.any(String) });
+    // a window that ended before the message was sent has nothing; duration counts back from end and wins over start
+    expect((await logs({ filter: mine, start: "Mon, 08 Jul 2024 00:00:00 -0000", end: "Fri, 12 Jul 2024 00:00:00 -0000" })).json.items).toEqual([]);
+    const twoHours = await logs({ filter: mine, start: "Mon, 08 Jul 2024 00:00:00 -0000", duration: "2h" });
+    expect(twoHours.json.items).toHaveLength(2);
+    expect(Date.parse(twoHours.json.end) - Date.parse(twoHours.json.start)).toBe(7_200_000);
+    // a limit over 100 is 100
+    expect((await logs({ filter: mine, pagination: { limit: 500 } })).status).toBe(200);
+
+    const refused = async (json: Record<string, unknown>) => {
+      const r = await logs(json);
+      expect(r.status, JSON.stringify(json)).toBe(400);
+      return r.json.message as string;
+    };
+    expect(await refused({ start: "yesterday-ish" })).toMatch(/^start:/);
+    expect(await refused({ duration: "soon" })).toMatch(/^duration:/);
+    expect(await refused({ events: ["bounced"] })).toMatch(/^events: bounced is not an event/);
+    expect(await refused({ filter: { OR: [] } })).toMatch(/^filter:/);
+    expect(await refused({ filter: { AND: [{ attribute: "mood", comparator: "=", values: [{ label: "x", value: "x" }] }] } })).toBe("filter: mood is not an attribute");
+    expect(await refused({ filter: { AND: [{ attribute: "domain", comparator: "~", values: [{ label: "x", value: "x" }] }] } })).toMatch(/is not a comparator/);
+    expect(await refused({ pagination: { sort: "size:asc" } })).toMatch(/^pagination\.sort:/);
+    expect(await refused({ pagination: { token: "nope" } })).toMatch(/^pagination\.token:/);
+    // a real Mailgun attribute this fake keeps nothing about: refused, and Activity marks it
+    expect(await refused({ filter: { AND: [{ attribute: "country", comparator: "=", values: [{ label: "US", value: "US" }] }] } })).toMatch(/^filter: this fake can't filter logs by country/);
+    expect(rows()[0]).toMatchObject({ attention: true, sentence: expect.stringContaining("Mailgun turned down a logs query: filter: this fake can't filter logs by country") });
   });
 });
 
@@ -261,6 +403,10 @@ describe("Mailgun: domains", () => {
     expect(verified.sending_dns_records!.every((r: any) => r.valid === "valid")).toBe(true);
     const got = await mg.domains.get("news.maplecrew.example");
     expect(got).toMatchObject({ name: "news.maplecrew.example", state: "active", created_at: expect.any(Date), is_disabled: false, require_tls: false, wildcard: false, web_prefix: "email" });
+    // The v4 domain object always carries these two; a new domain keeps messages three days and doesn't encrypt incoming mail.
+    expect((await jcall("/v4/domains/news.maplecrew.example")).json.domain).toMatchObject({ encrypt_incoming_message: false, message_ttl: 259200 });
+    expect((await jcall("/v4/domains")).json.items.every((d: any) => typeof d.message_ttl === "number" && typeof d.encrypt_incoming_message === "boolean")).toBe(true);
+    expect((await jcall("/v4/domains/news.maplecrew.example", { method: "PUT", form: { message_ttl: "86400" } })).json.domain.message_ttl).toBe(86400);
     expect((await mg.domains.list()).map((d) => d.name)).toContain("news.maplecrew.example");
     expect(sentences()).toContain("Verified the domain news.maplecrew.example on Mailgun (the fake checks DNS for you: it is verified at once)");
 
@@ -268,9 +414,9 @@ describe("Mailgun: domains", () => {
     const v3 = await jcall("/v3/domains");
     expect(v3.json).toMatchObject({ total_count: expect.any(Number), items: expect.any(Array) });
     expect((await jcall("/v3/domains/news.maplecrew.example")).json).toMatchObject({ domain: { name: "news.maplecrew.example" }, receiving_dns_records: expect.any(Array), sending_dns_records: expect.any(Array) });
-    expect(await mg.domains.destroy("news.maplecrew.example")).toMatchObject({ message: "Domain has been deleted" });
-    await expect(mg.domains.get("news.maplecrew.example")).rejects.toMatchObject({ status: 404 });
-    expect((await jcall("/v3/domains/news.maplecrew.example")).json).toEqual({ message: "Domain not found: news.maplecrew.example" });
+    expect(await mg.domains.destroy("news.maplecrew.example")).toMatchObject({ message: "Domain will be deleted in the background" });
+    await expect(mg.domains.get("news.maplecrew.example")).rejects.toMatchObject({ status: 404, details: "Domain not found" });
+    expect((await jcall("/v3/domains/news.maplecrew.example")).json).toEqual({ message: "Domain not found" });
   });
 });
 
@@ -365,6 +511,9 @@ describe("Mailgun: routes, statistics and address validation", () => {
     expect(ok).toMatchObject({ address: "dana@example.com", is_disposable_address: false, is_role_address: false, result: "deliverable", risk: "low", reason: [] });
     expect((await jcall("/v4/address/validate?address=info@example.com")).json).toMatchObject({ is_role_address: true, result: "risky" });
     expect((await jcall("/v4/address/validate?address=nope")).json).toMatchObject({ result: "undeliverable", reason: ["invalid_syntax"] });
+    // v4 suggests the address it thinks was meant, and only then
+    expect((await jcall("/v4/address/validate?address=sam@gmial.com")).json).toMatchObject({ address: "sam@gmial.com", did_you_mean: "sam@gmail.com", result: "undeliverable" });
+    expect("did_you_mean" in ok).toBe(false);
     const v3 = await jcall("/v3/address/validate?address=sam@gmial.com");
     expect(v3.json).toMatchObject({ is_valid: false, did_you_mean: "sam@gmail.com", parts: { domain: "gmial.com", local_part: "sam" } });
     expect((await jcall("/v3/address/validate?address=dana@example.com")).json).toMatchObject({ is_valid: true, mailbox_verification: "true", reason: null });
@@ -407,6 +556,11 @@ describe("Mailgun: webhooks, signed in the body", () => {
       expect(ok).toBe(true);
       expect(body.signature).toMatchObject({ timestamp: expect.stringMatching(/^\d{10}$/), token: expect.stringMatching(/^[0-9a-f]{50}$/), signature: expect.stringMatching(/^[0-9a-f]{64}$/) });
       expect(body["event-data"]).toMatchObject({ event: "delivered", recipient: "hook@example.com", tags: ["hooks"], message: { headers: { "message-id": id!.replace(/^<|>$/g, ""), subject: "Hook me" } }, "delivery-status": { code: 250 } });
+      // A webhook says whose event it is: the account's id and the domain's name (the events log itself has neither).
+      expect(body["event-data"]).toMatchObject({ account: { id: expect.stringMatching(/^[0-9a-f]{24}$/) }, domain: { name: DOMAIN } });
+      const logged = (await events(DOMAIN, { recipient: "hook@example.com", event: "delivered" })).items[0];
+      expect(logged.account).toBeUndefined();
+      expect(logged.domain).toBeUndefined();
       // a different key does not verify
       expect(verify(hit, "wrong-key").ok).toBe(false);
       expect(String(hit.headers["content-type"])).toContain("application/json");

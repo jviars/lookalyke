@@ -97,7 +97,7 @@ export function makeComment(
   return c;
 }
 
-export function makeMedia(lk: Lk<MetaState>, igId: string, o: { caption?: string | null; url: string; at?: number; likes?: number; productType?: IgMediaRec["productType"]; mediaType?: IgMediaRec["mediaType"] }): IgMediaRec {
+export function makeMedia(lk: Lk<MetaState>, igId: string, o: { caption?: string | null; url: string; at?: number; likes?: number; productType?: IgMediaRec["productType"]; mediaType?: IgMediaRec["mediaType"]; albumId?: string }): IgMediaRec {
   const m: IgMediaRec = {
     id: freshNum(17, "179"),
     igId,
@@ -108,6 +108,7 @@ export function makeMedia(lk: Lk<MetaState>, igId: string, o: { caption?: string
     shortcode: shortcode(),
     createdAt: o.at ?? lk.now(),
     likes: o.likes ?? 0,
+    ...(o.albumId ? { albumId: o.albumId } : {}),
   };
   lk.state.media.push(m);
   return m;

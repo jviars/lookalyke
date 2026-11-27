@@ -14,7 +14,7 @@
  * so none of them can disagree. Values are always the real ones; masking is only ever done at display time.
  */
 import type { AppDef, Sandbox } from "./types";
-import { deriveHex } from "../lib/ids";
+import { deriveHex, sha256Hex } from "../lib/ids";
 
 /** What a field's `value` function can read: the address Lookalyke is on, and the active sandbox. */
 export interface ConnectScope {
@@ -120,6 +120,73 @@ export const googleClientId = (s: ConnectScope) => `lookalyke-${deriveHex(s.sand
 
 /** A numeric company ID in QuickBooks' shape. */
 export const quickbooksRealm = (s: ConnectScope) => String(parseInt(deriveHex(s.sandbox.publicKey, 8), 16)).padEnd(16, "0").slice(0, 16);
+
+/** kit.ts `uuidFrom`: SHA-256 of the seed laid out as a version-4 UUID. */
+function uuidFrom(seed: string): string {
+  const h = sha256Hex(seed);
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-${"89ab"[parseInt(h[16]!, 16) % 4]}${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
+
+/** Microsoft Entra ids for the sandbox (packages/server/src/apps/microsoft/ids.ts). */
+export const microsoftClientId = (s: ConnectScope) => uuidFrom(`microsoft-client:${s.sandbox.publicKey}`);
+export const microsoftTenantId = (s: ConnectScope) => uuidFrom(`microsoft-tenant:${s.sandbox.publicKey}`);
+
+/** Sign in with Apple ids (packages/server/src/apps/apple/keys.ts): Services ID, and 10-character Team and Key IDs. */
+export const appleServicesId = (s: ConnectScope) => `com.lookalyke.web-${deriveHex(s.sandbox.publicKey, 10)}`;
+const B36 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+const code10 = (seed: string) => {
+  const h = sha256Hex(seed);
+  let out = "";
+  for (let i = 0; i < 10; i++) out += B36[parseInt(h.slice(i * 2, i * 2 + 2), 16) % 36];
+  return out;
+};
+export const appleTeamId = (s: ConnectScope) => code10(`apple-team:${s.sandbox.publicKey}`);
+export const appleKeyId = (s: ConnectScope) => code10(`apple-key:${s.sandbox.publicKey}`);
+
+/** The sandbox's .p8 (apple/keys.ts `appleP8`): PKCS#8 for P-256 with only the private scalar, so a fixed prefix and 32 bytes. */
+export function appleP8(s: ConnectScope): string {
+  const n = BigInt("0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551");
+  const d = (BigInt(`0x${deriveHex(`apple-p8:${s.sandbox.secretKey}`, 96)}`) % (n - BigInt(1))) + BigInt(1);
+  const hex = "3041020100301306072a8648ce3d020106082a8648ce3d030107042730250201010420" + d.toString(16).padStart(64, "0");
+  let bin = "";
+  for (let i = 0; i < hex.length; i += 2) bin += String.fromCharCode(parseInt(hex.slice(i, i + 2), 16));
+  return `-----BEGIN PRIVATE KEY-----\n${btoa(bin).match(/.{1,64}/g)!.join("\n")}\n-----END PRIVATE KEY-----\n`;
+}
+
+/** Okta's client id for the seeded app: `0oa` and 17 hex (packages/server/src/apps/okta). */
+export const oktaClientId = (s: ConnectScope) => `0oa${deriveHex(`okta-client:${s.sandbox.publicKey}`, 17)}`;
+
+/** MongoDB Atlas service account client id and organization id (packages/server/src/apps/mongodb-atlas). */
+export const atlasClientId = (s: ConnectScope) => `mdb_sa_id_${deriveHex(`atlas-sa:${s.sandbox.publicKey}`, 24)}`;
+export const atlasOrgId = (s: ConnectScope) => deriveHex(`atlas-org:${s.sandbox.publicKey}`, 24);
+
+/** Slack's app client id, `<13 digits>.<13 digits>` (packages/server/src/apps/slack/ids.ts `slackClientId`). */
+export function slackClientId(s: ConnectScope): string {
+  const h = deriveHex(`slack-client:${s.sandbox.publicKey}`, 20);
+  const d = (x: string) => String(1_000_000_000_000 + (parseInt(x, 16) % 9_000_000_000_000));
+  return `${d(h.slice(0, 10))}.${d(h.slice(10, 20))}`;
+}
+
+/** The sandbox's incoming webhook URL; its last part is made one-way from the SECRET key, as Slack treats the URL as a secret. */
+export const slackWebhookUrl = (s: ConnectScope) => `${s.appUrl}/services/T07MAPLE01/B07MRBOT001/${deriveHex(`slack-webhook:${s.sandbox.secretKey}`, 24)}`;
+
+/** The sandbox's 12-digit AWS account id (packages/server/src/apps/aws/util.ts `accountId`). */
+export const awsAccountId = (s: ConnectScope) => (BigInt(`0x${deriveHex(`aws-account:${s.sandbox.publicKey}`, 16)}`) % BigInt(10) ** BigInt(12)).toString().padStart(12, "0");
+
+const pick = (seed: string, alphabet: string, n: number) => {
+  const hex = deriveHex(seed, n * 4);
+  let out = "";
+  for (let i = 0; i < n; i++) out += alphabet[parseInt(hex.slice(i * 4, i * 4 + 4), 16) % alphabet.length];
+  return out;
+};
+
+/** Cognito ids, the same as the fake AWS makes them (aws/util.ts `userPoolId`, `appClientId`, `identityPoolId`). */
+export const cognitoPoolId = (s: ConnectScope) => `us-east-1_${pick(`aws-user-pool:${s.sandbox.publicKey}`, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", 9)}`;
+export const cognitoClientId = (s: ConnectScope) => pick(`aws-app-client:${s.sandbox.publicKey}`, "abcdefghijklmnopqrstuvwxyz0123456789", 26);
+export function cognitoIdentityPoolId(s: ConnectScope): string {
+  const h = deriveHex(`aws-identity-pool:${s.sandbox.publicKey}`, 32);
+  return `us-east-1:${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-${"89ab"[parseInt(h[16]!, 16) % 4]}${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
 
 /* ------------------------------------------------------------------ */
 /* Resolving: what the dashboard (and later the CLI) actually draws    */

@@ -158,7 +158,7 @@ async function accessToken(c: FakeContext): Promise<Response> {
     const old = text(p, "fb_exchange_token");
     if (!old) return missingParam("fb_exchange_token", v);
     const rec = st.tokens[old];
-    if (!rec || rec.kind !== "user" || (rec.expiresAt && rec.expiresAt <= lk.now())) {
+    if (!rec || rec.kind !== "user" || rec.revokedAt || (rec.expiresAt && rec.expiresAt <= lk.now())) {
       return graphError(400, "Invalid OAuth access token - Cannot parse access token", { code: 190 }, v);
     }
     const token = mintToken(lk, "user", { scopes: rec.scopes, expiresInMs: LONG_LIVED_MS });
@@ -190,7 +190,8 @@ async function debugToken(c: FakeContext): Promise<Response> {
   if (!input) return missingParam("input_token", v);
   const now = lk.now();
   const base = { app_id: appIdOf(lk), application: "Maple Crew", data_access_expires_at: unix(now) + 90 * 86400 };
-  const known = input === lk.sandbox.secretKey ? ({ kind: "user", scopes: DEFAULT_SCOPES, issuedAt: now - 86400_000, expiresAt: 0 } as const) : st.tokens[input];
+  const issued = st.tokens[input]?.revokedAt ? undefined : st.tokens[input]; // a token the person took back is no token
+  const known = input === lk.sandbox.secretKey ? ({ kind: "user", scopes: DEFAULT_SCOPES, issuedAt: now - 86400_000, expiresAt: 0 } as const) : issued;
   const expired = known && known.expiresAt && known.expiresAt <= now;
   if (!known || expired) {
     if (!/^\S{10,}$/.test(input)) return graphError(400, "Invalid OAuth access token - Cannot parse access token", { code: 190 }, v);

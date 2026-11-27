@@ -11,6 +11,16 @@ import { asInt, clone, compact, E, idemGet, idemSet, iso, listBody, paginate, pa
 export const CATALOG_TYPES = ["ITEM", "ITEM_VARIATION", "CATEGORY", "DISCOUNT", "TAX", "MODIFIER", "MODIFIER_LIST", "IMAGE", "PRICING_RULE", "PRODUCT_SET", "TIME_PERIOD", "MEASUREMENT_UNIT", "ITEM_OPTION", "ITEM_OPTION_VAL", "CUSTOM_ATTRIBUTE_DEFINITION", "QUICK_AMOUNTS_SETTINGS", "SUBSCRIPTION_PLAN", "SUBSCRIPTION_PLAN_VARIATION", "AVAILABILITY_PERIOD"];
 const dataKey = (type: string) => `${type.toLowerCase()}_data`;
 
+/**
+ * What ListCatalog and SearchCatalogObjects answer when no types are asked for: "objects of all the top level types
+ * ... Object types that are nested onto other object types are not included in the defaults. At the current API version
+ * the default object types are: ITEM, CATEGORY, TAX, DISCOUNT, MODIFIER_LIST, PRICING_RULE, PRODUCT_SET, TIME_PERIOD,
+ * MEASUREMENT_UNIT, SUBSCRIPTION_PLAN, ITEM_OPTION, CUSTOM_ATTRIBUTE_DEFINITION, QUICK_AMOUNT_SETTINGS." So an item's
+ * variations (and modifiers, images, option values) come back only when their type is named.
+ */
+const DEFAULT_TYPES = new Set(["ITEM", "CATEGORY", "TAX", "DISCOUNT", "MODIFIER_LIST", "PRICING_RULE", "PRODUCT_SET", "TIME_PERIOD", "MEASUREMENT_UNIT", "SUBSCRIPTION_PLAN", "ITEM_OPTION", "CUSTOM_ATTRIBUTE_DEFINITION", "QUICK_AMOUNTS_SETTINGS"]);
+const wanted = (o: J, types: string[] | undefined) => (types?.length ? types.includes(o.type) : DEFAULT_TYPES.has(o.type));
+
 /** A short phrase for Activity: item "Spring cleanup", category "Yard services". */
 export function objectPhrase(o: J): string {
   const d = o[dataKey(o.type)] ?? {};
@@ -30,6 +40,24 @@ function collectTempIds(o: J, out: Set<string>) {
   if (typeof o.id === "string" && o.id.startsWith("#")) out.add(o.id);
   for (const v of o.item_data?.variations ?? []) collectTempIds(v, out);
   // references to a temporary id that is defined somewhere else in the same call are found by `swap`
+}
+
+/**
+ * Square's two rules for what an upsert is (UpsertCatalogObject reference and the "Update catalog objects" guide):
+ *   - "For creates, the object ID must start with #." An id that is not a `#temporary` one has to be an object that
+ *     exists. (The code Square answers for one that doesn't is not documented; this fake says NOT_FOUND.)
+ *   - "To update an object, you must specify the object ID, version number, and type", and "you must provide the
+ *     version number you received from Square. Otherwise, Square returns a 'version mismatch' error". Real Square
+ *     first tries to merge a stale write and only fails when both sides changed the same field; this fake has no
+ *     history to merge with, so any version but the current one is the mismatch. The HTTP status of that error is not
+ *     documented either: the 409 this fake always used is kept.
+ */
+function checkWrite(raw: J, prev: J | undefined, fresh: Set<string>, at: string) {
+  if (!prev) {
+    if (!fresh.has(raw.id)) throw E.notFound(`Catalog object with ID \`${String(raw.id)}\` not found. To create an object, give it a temporary ID that starts with #.`, `${at}.id`);
+    return;
+  }
+  if (raw.version === undefined || raw.version === null || asInt(raw.version) !== prev.version) throw E.conflict("VERSION_MISMATCH", "Object version does not match latest database version.", `${at}.version`);
 }
 
 function normalizeVariation(lk: Lks, raw: J, itemId: string, ordinal: number, prev: J | undefined, now: number, at: string): J {
@@ -59,20 +87,20 @@ function normalizeVariation(lk: Lks, raw: J, itemId: string, ordinal: number, pr
 }
 
 /** Make or change one object (with the variations an item carries). `at` is the field path used in error messages. */
-function upsertOne(lk: Lks, raw: J, at: string, now: number): J {
+function upsertOne(lk: Lks, raw: J, at: string, now: number, fresh: Set<string>): J {
   if (!raw || typeof raw !== "object") throw E.missing(at);
   const type = String(raw.type ?? "");
   if (!type) throw E.missing(`${at}.type`);
   if (!CATALOG_TYPES.includes(type)) throw E.invalid(`${at}.type`, `Unknown catalog object type ${type}.`);
   if (!raw.id) throw E.missing(`${at}.id`);
-  if (type === "ITEM_VARIATION") return upsertVariation(lk, raw, at, now);
+  if (type === "ITEM_VARIATION") return upsertVariation(lk, raw, at, now, fresh);
   const data: J | undefined = raw[dataKey(type)];
   if (!data || typeof data !== "object") throw E.missing(`${at}.${dataKey(type)}`);
   if (["ITEM", "CATEGORY", "DISCOUNT", "TAX", "MODIFIER_LIST", "MODIFIER"].includes(type) && !String(data.name ?? "").trim()) throw E.missing(`${at}.${dataKey(type)}.name`);
 
   const prev = lk.state.catalog.find((o) => o.id === raw.id);
   if (prev && prev.type !== type) throw E.bad(`Object ${raw.id} is a ${prev.type}, not a ${type}.`, `${at}.type`);
-  if (prev && raw.version !== undefined && asInt(raw.version) !== prev.version) throw E.conflict("CONFLICT", `Object ${raw.id} is at version ${prev.version}, not ${String(raw.version)}.`, `${at}.version`);
+  checkWrite(raw, prev, fresh, at);
 
   const out: J = {
     type,
@@ -110,12 +138,13 @@ function upsertOne(lk: Lks, raw: J, at: string, now: number): J {
 }
 
 /** A variation sent on its own goes into the item it names. */
-function upsertVariation(lk: Lks, raw: J, at: string, now: number): J {
+function upsertVariation(lk: Lks, raw: J, at: string, now: number, fresh: Set<string>): J {
   const itemId = raw.item_variation_data?.item_id;
   const item = lk.state.catalog.find((o) => o.id === itemId && o.type === "ITEM");
   if (!item) throw E.notFound(`Item \`${String(itemId)}\` was not found.`, `${at}.item_variation_data.item_id`);
   const vars: J[] = item.item_data.variations;
   const i = vars.findIndex((v) => v.id === raw.id);
+  checkWrite(raw, vars[i], fresh, at);
   const made = normalizeVariation(lk, raw, item.id, i >= 0 ? vars[i]!.item_variation_data.ordinal : vars.length + 1, vars[i], now, at);
   if (i >= 0) vars[i] = made;
   else vars.push(made);
@@ -137,7 +166,8 @@ export function upsertObjects(lk: Lks, objects: J[], prefix: (i: number) => stri
   const map = new Map<string, string>();
   for (const t of temps) map.set(t, upperId(24));
   const now = lk.now();
-  const made = objects.map((o, i) => upsertOne(lk, swap(o, map), prefix(i), now));
+  const fresh = new Set(map.values());
+  const made = objects.map((o, i) => upsertOne(lk, swap(o, map), prefix(i), now, fresh));
   touched(lk, now, silent);
   return { objects: made.map(clone), id_mappings: [...map].map(([client_object_id, object_id]) => ({ client_object_id, object_id })) };
 }
@@ -174,7 +204,7 @@ function runSearch(lk: Lks, body: J): J[] {
   const types: string[] | undefined = Array.isArray(body.object_types) && body.object_types.length ? body.object_types : undefined;
   const begin = parseTime(body.begin_time, "begin_time");
   const q: J = body.query ?? {};
-  let list = allCatalogObjects(lk.state).filter((o) => (!types || types.includes(o.type)) && (begin === null || Date.parse(o.updated_at) > begin));
+  let list = allCatalogObjects(lk.state).filter((o) => wanted(o, types) && (begin === null || Date.parse(o.updated_at) > begin));
   if (q.exact_query) list = list.filter((o) => same(attr(o, q.exact_query.attribute_name), q.exact_query.attribute_value));
   if (q.prefix_query) list = list.filter((o) => String(attr(o, q.prefix_query.attribute_name) ?? "").toLowerCase().startsWith(String(q.prefix_query.attribute_prefix ?? "").toLowerCase()));
   if (q.set_query) list = list.filter((o) => (q.set_query.attribute_values ?? []).some((v: unknown) => same(attr(o, q.set_query.attribute_name), v)));
@@ -237,7 +267,7 @@ export function mountCatalog(app: FakeApp) {
     const q = new URL(c.req.url).searchParams;
     const types = q.get("types")?.split(",").map((t) => t.trim().toUpperCase()).filter(Boolean);
     for (const t of types ?? []) if (!CATALOG_TYPES.includes(t)) throw E.invalid("types", `Unknown catalog object type ${t}.`);
-    const list = allCatalogObjects(lk.state).filter((o) => !types?.length || types.includes(o.type));
+    const list = allCatalogObjects(lk.state).filter((o) => wanted(o, types));
     const { items, cursor } = paginate(list, q.get("cursor"), undefined, 100);
     lk.note({ sentence: `Listed the Square catalog${types?.length ? ` (${types.join(", ").toLowerCase()})` : ""}: ${list.length} object${list.length === 1 ? "" : "s"}`, title: "List catalog" });
     return json(listBody("objects", items.map(clone), cursor));

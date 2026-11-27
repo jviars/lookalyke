@@ -91,7 +91,7 @@ export async function handshake(callbackUrl: string, verifyToken: string): Promi
 const OBJECTS = ["page", "instagram", "user", "permissions", "application", "whatsapp_business_account"];
 const fieldList = (raw: string | undefined) => (raw ?? "").split(",").map((x) => x.trim()).filter(Boolean);
 
-const subJson = (s: MetaState["subs"][number]) => ({ object: s.object, callback_url: s.callbackUrl, active: true, fields: s.fields.map((name) => ({ name, version: GRAPH_VERSION })) });
+const subJson = (s: MetaState["subs"][number]) => ({ object: s.object, callback_url: s.callbackUrl, active: true, fields: s.fields.map((name) => ({ name, version: s.version ?? GRAPH_VERSION })) });
 
 /** An id that isn't one of the sandbox's pages, posts and so on is taken as the app id (Connect shows none, so any is fine). */
 const isAppId = (lk: Lk<MetaState>, id: string) => id === appIdOf(lk) || id === lk.sandbox.publicKey || !refFor(lk, { kind: "root" }, id);
@@ -126,7 +126,7 @@ async function postSubscription(c: FakeContext): Promise<Response> {
     }
     verified = true;
   }
-  const rec = { object, callbackUrl, verifyToken, fields, verified };
+  const rec = { object, callbackUrl, verifyToken, fields, verified, version: v };
   const i = st.subs.findIndex((s) => s.object === object);
   if (i >= 0) st.subs[i] = rec;
   else st.subs.push(rec);

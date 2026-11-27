@@ -10,7 +10,7 @@ import type { FakeApp, Lk, SignArgs } from "../../define-app.js";
 import { invNo, show, showList, who } from "./render.js";
 import { route } from "./routes.js";
 import type { Rec, StripeState } from "./state.js";
-import { API_VERSION, arr, bad, bool, byId, clean, expandOf, listOf, meta, money, need, newId, noSuch, params, pid, reqInfo, secs, signingSecret, stamp, str } from "./util.js";
+import { API_VERSION, arr, atVersion, bad, bool, byId, clean, expandOf, listOf, meta, money, need, newId, noSuch, params, pid, reqInfo, secs, signingSecret, stamp, str } from "./util.js";
 
 /** The events this fake sends (the Webhooks tab's filter). */
 export const STRIPE_EVENTS = [
@@ -119,6 +119,12 @@ function aboutEvent(lk: Lk<StripeState>, type: string, o: Rec): string {
 /**
  * Announce something. `object` is the stored record (it is shown as the API shows it, as of now). The event is saved
  * and sent; the delivery's own signing secret comes from the endpoint it goes to.
+ *
+ * Which API version an event is written in (docs.stripe.com/webhooks, "API versioning"): the account's, whatever
+ * `Stripe-Version` the request that caused it named ("the Event object generated and sent to your destination is still
+ * based on the [account's] API version"); and for a webhook endpoint made with an `api_version` of its own, that one
+ * ("The Event sent to the destination is structured for the event destination's specified version"). The account here
+ * is on the newest version.
  */
 export function emitEvent(lk: Lk<StripeState>, type: string, object: Rec, o: { previous?: Rec } = {}): Rec {
   const st = lk.state;
@@ -126,12 +132,16 @@ export function emitEvent(lk: Lk<StripeState>, type: string, object: Rec, o: { p
   const info = reqInfo(lk);
   const targets = st.endpoints.filter((e) => e.status === "enabled" && ((e.enabled_events as string[]).includes("*") || (e.enabled_events as string[]).includes(type)));
   const pending = targets.length + (lk.webhookTarget() ? 1 : 0);
-  const data: Rec = { object: show(lk, object) };
-  if (o.previous && Object.keys(o.previous).length) data.previous_attributes = o.previous;
+  const dataAt = (version: string): Rec => {
+    const data: Rec = { object: atVersion(lk, version, () => show(lk, object)) };
+    if (o.previous && Object.keys(o.previous).length) data.previous_attributes = o.previous;
+    return data;
+  };
+  const data = dataAt(API_VERSION);
   const event: Rec = stamp(st, {
     id: newId("evt"),
     object: "event",
-    api_version: /^\d{4}-\d{2}-\d{2}/.test(info.version) ? info.version : API_VERSION,
+    api_version: API_VERSION,
     created: secs(lk.now()),
     data,
     livemode: false,
@@ -141,12 +151,16 @@ export function emitEvent(lk: Lk<StripeState>, type: string, object: Rec, o: { p
   });
   st.events.push(event);
   if (st.events.length > MAX_EVENTS) st.events.splice(0, st.events.length - MAX_EVENTS);
-  lk.emit({
-    type,
-    payload: clean(event),
-    targets: targets.map((e) => ({ url: e.url as string, secret: e._secret as string })),
-    sentence: `Sent ${aboutEvent(lk, type, data.object)}`,
-  });
+  const sentence = `Sent ${aboutEvent(lk, type, data.object)}`;
+  const versionOf = (e: Rec): string => (typeof e.api_version === "string" && e.api_version ? e.api_version : API_VERSION);
+  const to = (list: Rec[]) => list.map((e) => ({ url: e.url as string, secret: e._secret as string }));
+  // The sandbox's own address and the endpoints on the account's version get the event as it was saved...
+  lk.emit({ type, payload: clean(event), targets: to(targets.filter((e) => versionOf(e) === API_VERSION)), sentence });
+  // ...and an endpoint pinned to another version gets the same event written in that version.
+  for (const version of new Set(targets.map(versionOf))) {
+    if (version === API_VERSION) continue;
+    lk.emit({ type, payload: { ...clean(event), api_version: version, data: dataAt(version) }, targets: to(targets.filter((e) => versionOf(e) === version)), onlyTargets: true, sentence });
+  }
   return event;
 }
 

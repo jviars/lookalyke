@@ -17,6 +17,15 @@ const CHANNELS = ["sms", "call", "email", "whatsapp", "sna", "auto"];
 
 const urlOf = (lk: Lk<TwilioState>, path: string) => `${lk.appUrl}${path}`;
 
+/**
+ * "Twilio deletes the verification SID once it's: expired (after 10 minutes), approved, max check attempts reached"
+ * (twilio.com/docs/verify/api/verification-check), and from then on the Verification resource answers 404 with error
+ * 20404 (twilio.com/docs/api/errors/20404). A canceled one is finished the same way. One that ran out of check
+ * attempts keeps answering 60202 to a check here, so it is left fetchable until it expires. The record stays in the
+ * sandbox either way; it just can't be fetched or changed any more.
+ */
+const isGone = (v: VerificationRec, now: number) => v.status !== "pending" || now - v.createdAt >= MINUTES_10;
+
 function formatService(lk: Lk<TwilioState>, s: VerifyServiceRec) {
   const self = `/v2/Services/${s.sid}`;
   return {
@@ -234,6 +243,10 @@ export function mountVerify(app: FakeApp) {
       lk.note({ sentence: "Looked up a verification that doesn't exist", title: "Check verification", attention: true });
       return notFound(c);
     }
+    if (isGone(v, lk.now())) {
+      lk.note({ sentence: `Looked up the verification for ${displayNumber(v.to)}, which is over (${v.status === "pending" ? "expired" : v.status}), so Twilio no longer has it`, title: "Check verification", attention: true });
+      return notFound(c);
+    }
     lk.note({ sentence: `Checked on the verification for ${displayNumber(v.to)}: ${v.status}`, title: "Check verification" });
     return json(formatVerification(lk, v));
   });
@@ -245,6 +258,10 @@ export function mountVerify(app: FakeApp) {
     const v = s ? lk.state.verifications.find((x) => x.serviceSid === s.sid && x.sid === c.req.param("vsid")) : undefined;
     if (!s || !v) {
       lk.note({ sentence: "Tried to change a verification that doesn't exist", title: "Change verification", attention: true });
+      return notFound(c);
+    }
+    if (isGone(v, lk.now())) {
+      lk.note({ sentence: `Tried to change the verification for ${displayNumber(v.to)}, which is over (${v.status === "pending" ? "expired" : v.status}), so Twilio no longer has it`, title: "Change verification", attention: true });
       return notFound(c);
     }
     const status = param(await readBody(c), "Status");

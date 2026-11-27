@@ -299,7 +299,7 @@ export function updateItem(lk: Lk<ZohoState>, id: string, input: any): Outcome {
   rec.name = name;
   for (const k of ["description", "unit", "sku", "product_type", "item_type", "tax_id"] as const) if (input[k] !== undefined) rec[k] = str(input[k]);
   rec.last_modified_time = ptStamp(lk.now());
-  return { body: { item: rec }, message: "Item details have been updated.", sentence: `Updated item ${rec.name}`, title: `Update item ${rec.name}` };
+  return { body: { item: rec }, message: "Item details have been saved.", sentence: `Updated item ${rec.name}`, title: `Update item ${rec.name}` };
 }
 
 export function deleteItem(lk: Lk<ZohoState>, id: string): Outcome {
@@ -556,7 +556,7 @@ export function emailInvoice(lk: Lk<ZohoState>, id: string, input: any): Outcome
   if (inv.status === "draft") inv.status = "sent";
   inv.is_emailed = true;
   inv.last_modified_time = ptStamp(lk.now());
-  return { body: {}, message: "The invoice has been emailed.", sentence: `Emailed invoice ${inv.invoice_number} to ${to.join(", ")}`, title: `Email invoice ${inv.invoice_number}` };
+  return { body: {}, message: "Your invoice has been sent.", sentence: `Emailed invoice ${inv.invoice_number} to ${to.join(", ")}`, title: `Email invoice ${inv.invoice_number}` };
 }
 
 export function deleteInvoice(lk: Lk<ZohoState>, id: string): Outcome {

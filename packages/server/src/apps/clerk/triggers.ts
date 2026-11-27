@@ -36,9 +36,12 @@ export const clerkTriggers = {
         const all = users(lk);
         const user = (params.user && all.find((u) => u.clerk_id === params.user || u.username === params.user)) || all[all.length - 1];
         if (!user) throw new Error("There are no users yet.");
-        const r = await internalCall(router!, lk, "PATCH", `/v1/users/${user.clerk_id}`, { json: { first_name: params.first_name || "Updated", public_metadata: { ...(user.public_metadata ?? {}), touched: lk.now() } } });
+        // Two calls, as an app makes them since API version 2026-05-12: the profile, then the metadata through its own endpoint.
+        const r = await internalCall(router!, lk, "PATCH", `/v1/users/${user.clerk_id}`, { json: { first_name: params.first_name || "Updated" } });
         if (r.status !== 200) throw new Error(r.json?.errors?.[0]?.long_message ?? `Clerk answered ${r.status}`);
-        return { message: `${user.username ?? user.clerk_id} updated their profile.${sentTo(r.sent)}` };
+        const m = await internalCall(router!, lk, "PATCH", `/v1/users/${user.clerk_id}/metadata`, { json: { public_metadata: { touched: lk.now() } } });
+        if (m.status !== 200) throw new Error(m.json?.errors?.[0]?.long_message ?? `Clerk answered ${m.status}`);
+        return { message: `${user.username ?? user.clerk_id} updated their profile.${sentTo(Math.max(r.sent, m.sent))}` };
       },
     },
   ] satisfies Trigger<any>[],

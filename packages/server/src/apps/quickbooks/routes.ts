@@ -5,7 +5,7 @@
  *   GET  query?query=select ...        POST query (the text as the body, Content-Type application/text)
  *   POST batch
  *   GET  <entity>/<id>                 POST <entity>   for customer, item, account, invoice, payment
- *   POST <entity>?operation=update|delete|void
+ *   POST <entity>?operation=update|delete|void      (a payment is voided with ?operation=update&include=void)
  *   POST invoice/<id>/send?sendTo=
  *
  * Every call needs the access token as `Authorization: Bearer <token>`: the sandbox's secret key, or a token this
@@ -28,6 +28,7 @@ import {
   faultResponse,
   find,
   notFound,
+  ptDate,
   ptIso,
   qbJson,
   realmOf,
@@ -43,6 +44,7 @@ import {
 
 const ENTITY_PATHS: Record<string, Entity> = { customer: "Customer", item: "Item", account: "Account", invoice: "Invoice", payment: "Payment" };
 const BASE = "/v3/company/:realm";
+const BATCH_MAX = 30;
 
 /** Names QuickBooks has that this fake keeps no records of. A query for them answers with nothing, not an error. */
 const EMPTY_ENTITIES = [
@@ -52,11 +54,13 @@ const EMPTY_ENTITIES = [
 
 const TERM_RECORDS = TERMS.map((t) => ({ Name: t.Name, Active: true, Type: "STANDARD", DiscountPercent: 0, DueDays: t.DueDays, DiscountDays: 0, domain: "QBO", sparse: false, Id: t.Id, SyncToken: "0", MetaData: { CreateTime: "2019-03-14T09:12:44-07:00", LastUpdatedTime: "2019-03-14T09:12:44-07:00" } }));
 
-function queryEnv(state: QbState): QueryEnv {
+function queryEnv(lk: Lk<QbState>): QueryEnv {
+  const state = lk.state;
   const known = new Map<string, string>([...ENTITIES, "Term", ...EMPTY_ENTITIES].map((n) => [n.toLowerCase(), n]));
   return {
     emptyEntities: EMPTY_ENTITIES,
     canonical: (name) => known.get(name.toLowerCase()),
+    today: ptDate(lk.now()),
     rows: (entity) => (entity === "Term" ? TERM_RECORDS : ENTITIES.includes(entity as Entity) ? state.data[entity as Entity] : EMPTY_ENTITIES.includes(entity) ? [] : undefined),
   };
 }
@@ -90,7 +94,7 @@ async function attempt(lk: Lk<QbState>, what: string, run: () => Response | Prom
     const first = e.errors[0];
     const headline = String(first?.Message ?? "refused").split("\n")[0]!.slice(0, 120);
     lk.note({
-      sentence: `Couldn't ${what}: ${headline}${first?.Detail && first.Detail !== first.Message ? ` \u2014 ${first.Detail.replace(/^[^:]+:\s*/, "").slice(0, 140)}` : ""} (QuickBooks answered ${e.status})`,
+      sentence: `Couldn't ${what}: ${headline}${first?.Detail && first.Detail !== first.Message ? ` \u2014 ${first.Detail.split("\n")[0]!.replace(/^[^:]+:\s*/, "").slice(0, 140)}` : ""} (QuickBooks answered ${e.status})`,
       why: e.why ?? { text: `QuickBooks refused this request: ${headline}.`, linkLabel: "See saved data", to: DATA_LINK },
       tag: "payments",
       attention: e.status === 403 || e.errors[0]?.code === "5010",
@@ -156,6 +160,8 @@ function companyInfo(lk: Lk<QbState>) {
     CompanyStartDate: "2019-03-14",
     FiscalYearStartMonth: "January",
     Country: "US",
+    // Added in minor version 75, which every call now gets (Intuit ignores anything lower since August 2025).
+    DefaultTimeZone: "America/Los_Angeles",
     Email: { Address: COMPANY.email },
     WebAddr: { URI: COMPANY.website },
     SupportedLanguages: "en",
@@ -232,7 +238,7 @@ export function accountingRoutes(app: FakeApp) {
   /* ----- query ----- */
   const query = (lk: Lk<QbState>, sql: string) =>
     attempt(lk, "run a query", () => {
-      const out = runQuery(sql, queryEnv(lk.state));
+      const out = runQuery(sql, queryEnv(lk));
       const entity = Object.keys(out.QueryResponse).find((k) => Array.isArray((out.QueryResponse as any)[k]));
       const n = entity ? (out.QueryResponse as any)[entity].length : ((out.QueryResponse as any).totalCount ?? 0);
       const shown = sql.replace(/\s+/g, " ").trim();
@@ -259,14 +265,21 @@ export function accountingRoutes(app: FakeApp) {
       const body = await jsonBody(c);
       const items: any[] = Array.isArray(body.BatchItemRequest) ? body.BatchItemRequest : [];
       if (!items.length) throw required("BatchItemRequest");
-      if (items.length > 30) throw validation("4001", "Too many batch items", `A batch holds at most 30 requests, and this one has ${items.length}.`, { text: "QuickBooks refuses batches of more than 30 requests.", linkLabel: "See saved data", to: DATA_LINK });
+      // 30 is what Intuit's limits page calls the "recommended maximum number of payloads in a single batch request"; the
+      // number its servers enforce is not published, so this fake draws the line there. 1040 is its "Batch size exceeds allowed limit".
+      if (items.length > BATCH_MAX)
+        throw validation("1040", "Batch size exceeds allowed limit", `The batch size for the batch request or BatchItemRequest is too big. The batch limit size is stated by the ${BATCH_MAX} value. Supplied: ${items.length}.`, {
+          text: `This fake takes at most ${BATCH_MAX} requests in one batch, the most Intuit recommends sending; this one has ${items.length}. Split it into smaller batches.`,
+          linkLabel: "See saved data",
+          to: DATA_LINK,
+        });
       const ctx = ctxOf(lk);
       let failed = 0;
       const out = items.map((item) => {
         const bId = item?.bId;
         try {
           if (bId === undefined || bId === null || bId === "") throw required("bId");
-          if (typeof item.Query === "string") return { ...runQuery(item.Query, queryEnv(lk.state)), bId };
+          if (typeof item.Query === "string") return { ...runQuery(item.Query, queryEnv(lk)), bId };
           const key = Object.keys(item).find((k) => ENTITIES.includes(k as Entity));
           if (!key) throw validation("2010", "Request has invalid or unsupported property", `Batch item ${bId} names no entity to ${item?.operation ?? "change"}.`);
           const op = String(item.operation ?? "").toLowerCase();
@@ -303,7 +316,11 @@ export function accountingRoutes(app: FakeApp) {
 
     app.post(`${BASE}/${path}`, async (c) => {
       const lk = lkOf<QbState>(c);
-      const op = c.req.query("operation") ?? undefined;
+      let op = c.req.query("operation") ?? undefined;
+      // A payment is voided as an update that carries include=void (Intuit's SDKs send `?operation=update&include=void`
+      // for Payment and `?operation=void` for everything else). `payment?operation=void` is kept as a Lookalyke convenience.
+      const include = (c.req.query("include") ?? "").split(",").map((x) => x.trim().toLowerCase());
+      if (entity === "Payment" && include.includes("void") && (op === undefined || op.toLowerCase() === "update")) op = "void";
       const looksLike = op === "delete" ? "delete" : op === "void" ? "void" : "make or change";
       return attempt(lk, `${looksLike} ${entity === "Invoice" || entity === "Account" ? "an" : "a"} ${noun}`, async () => {
         const replay = replayed(lk, c);

@@ -118,30 +118,58 @@ const KNOWN: Record<string, string> = {
 };
 
 /**
- * Names older API versions took that 2026-11-18.endive renamed or dropped. A request that names an older Stripe-Version
- * may still send them.
+ * Names older API versions took that a later one dropped: the names, the version that dropped them (a request that
+ * names an older Stripe-Version may still send them), and the error code Stripe refuses them with from then on, where
+ * its changelog names one.
  */
-const LEGACY: Record<string, string> = {
-  "POST /v1/payment_intents": "payment_method_types",
-  "POST /v1/payment_intents/:id": "payment_method_types",
-  "POST /v1/setup_intents": "payment_method_types",
-  "POST /v1/setup_intents/:id": "payment_method_types",
-  "POST /v1/checkout/sessions": "payment_method_types",
-  "POST /v1/invoiceitems": "price unit_amount",
-  "POST /v1/invoiceitems/:id": "price unit_amount",
+interface Dropped {
+  names: string[];
+  /** The first version that no longer takes them. */
+  since: string;
+  code?: string;
+  message?: string;
+}
+
+/**
+ * 2026-09-30.endive, "Removes the payment method types parameter from Payment Intents and Setup Intents": gone from
+ * PaymentIntent create, update and confirm and SetupIntent create and update. "Passing `payment_method_types` on this
+ * API version returns a 400 error with the code `payment_method_types_no_longer_supported`."
+ */
+const PAYMENT_METHOD_TYPES: Dropped = {
+  names: ["payment_method_types"],
+  since: "2026-09-30",
+  code: "payment_method_types_no_longer_supported",
+  message: "`payment_method_types` is no longer supported on this API version. Use dynamic payment methods, or `allowed_payment_method_types` and `excluded_payment_method_types`, instead.",
+};
+/** The same release took it from Checkout Session create ("now returns a `400` error"; its changelog names no code). */
+const CHECKOUT_PAYMENT_METHOD_TYPES: Dropped = { names: ["payment_method_types"], since: "2026-09-30" };
+/** Invoice items: the names older versions used for `pricing` and `unit_amount_decimal`, taken on any version before this fake's own. */
+const INVOICE_ITEM_PRICE: Dropped = { names: ["price", "unit_amount"], since: API_VERSION.slice(0, 10) };
+
+const LEGACY: Record<string, Dropped[]> = {
+  "POST /v1/payment_intents": [PAYMENT_METHOD_TYPES],
+  "POST /v1/payment_intents/:id": [PAYMENT_METHOD_TYPES],
+  "POST /v1/payment_intents/:id/confirm": [PAYMENT_METHOD_TYPES],
+  "POST /v1/setup_intents": [PAYMENT_METHOD_TYPES],
+  "POST /v1/setup_intents/:id": [PAYMENT_METHOD_TYPES],
+  "POST /v1/checkout/sessions": [CHECKOUT_PAYMENT_METHOD_TYPES],
+  "POST /v1/invoiceitems": [INVOICE_ITEM_PRICE],
+  "POST /v1/invoiceitems/:id": [INVOICE_ITEM_PRICE],
 };
 
 /** Stripe.js (with a publishable key) also cancels an intent with its client secret. */
 const CLIENT_SECRET = new Set(["POST /v1/payment_intents/:id/cancel", "POST /v1/setup_intents/:id/cancel"]);
 
 const sets = new Map<string, Set<string>>();
-function known(route: string, legacy: boolean): Set<string> | null {
-  const key = `${route}${legacy ? " +legacy" : ""}`;
+/** What the route takes on the request's version: today's names, plus the dropped ones that version still had. */
+function known(route: string, version: string): Set<string> | null {
+  const still = (LEGACY[route] ?? []).filter((d) => version < d.since).flatMap((d) => d.names);
+  const key = `${route} ${still.join(",")}`;
   let s = sets.get(key);
   if (!s) {
     const names = KNOWN[route];
     if (names === undefined) return null;
-    s = new Set(["expand", ...names.split(" ").filter(Boolean), ...(legacy ? (LEGACY[route] ?? "").split(" ").filter(Boolean) : []), ...(CLIENT_SECRET.has(route) ? ["client_secret"] : [])]);
+    s = new Set(["expand", ...names.split(" ").filter(Boolean), ...still, ...(CLIENT_SECRET.has(route) ? ["client_secret"] : [])]);
     sets.set(key, s);
   }
   return s;
@@ -153,11 +181,13 @@ function known(route: string, legacy: boolean): Set<string> | null {
  */
 export function checkParams(lk: Lk<StripeState>, route: string, p: Rec): void {
   if (lk.keyKind === "public") return;
-  const legacy = reqInfo(lk).version.slice(0, 10) < API_VERSION.slice(0, 10);
-  const ok = known(route, legacy);
+  const ok = known(route, reqInfo(lk).version.slice(0, 10));
   if (!ok) return;
   const unknown = Object.keys(p).filter((k) => !ok.has(k));
   if (!unknown.length) return;
+  // A name Stripe took away with an error code of its own says so, rather than "unknown parameter".
+  const dropped = (LEGACY[route] ?? []).find((d) => d.code && d.names.includes(unknown[0]!));
+  if (dropped) fail(400, "invalid_request_error", dropped.message ?? `Received unknown parameter: ${unknown[0]}`, { code: dropped.code, param: unknown[0] });
   const message = unknown.length === 1 ? `Received unknown parameter: ${unknown[0]}` : `Received unknown parameters: ${unknown.join(", ")}`;
   fail(400, "invalid_request_error", message, { code: "parameter_unknown", param: unknown[0] });
 }

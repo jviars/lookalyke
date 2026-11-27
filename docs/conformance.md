@@ -14,21 +14,26 @@ pnpm --filter lookalyke conformance --app stripe --verbose test/apps/stripe.test
 pnpm test:e2e
 ```
 
-Conformance configs cover Cloudflare, Google, Lob, PayPal, Resend, Square, Stripe, Twilio, and Vercel. Each config
-under `packages/server/test/conformance/apps/` identifies the OpenAPI or discovery documents it uses and any checks
-based on the vendor's written reference. The first run downloads public descriptions into the ignored
-`test/conformance/.cache` directory. Git-hosted descriptions use fixed commits. Google discovery URLs and Vercel's
-OpenAPI URL are mutable. All API requests in the test scenarios go to local servers.
+Conformance configs cover Cloudflare, Google, Lob, Mailgun, PayPal, Quo, Resend, Square, Stripe, Twilio, and Vercel.
+Each config under `packages/server/test/conformance/apps/` identifies the OpenAPI or discovery documents it uses and
+any checks based on the vendor's written reference. The first run downloads public descriptions into the ignored
+`test/conformance/.cache` directory. Git-hosted descriptions (Stripe, Square, Twilio, Cloudflare, Lob, Resend) use
+fixed commits. Google's discovery documents and the descriptions Vercel, PayPal, Quo and Mailgun serve beside their
+API references are published at addresses whose content can change; each config records the version and the day it
+was downloaded. All API requests in the test scenarios go to local servers.
 
 The checker covers traffic exercised by tests and matched by a config. JSON schemas, handwritten error and media
-checks, and webhook checks apply where configured. Stripe, Resend, and Twilio have webhook payload checks. The server
+checks, and webhook checks apply where configured. Stripe, Resend, and Twilio have webhook payload checks, and
+Google's sign-in answers are checked by hand against its OAuth and OpenID Connect guides. Where a vendor's description
+contradicts itself (a pattern its own examples fail, alternatives that overlap, a required list copied from one
+example), the config repairs it in a `transform` and says why. The server
 and dashboard suites also exercise behavior that response schemas cannot establish, such as retries and sandbox isolation.
 
 ## Read the report
 
-The command prints results by app and writes `packages/server/test/conformance/.report/summary.json`. For v0.1,
-CI requires Stripe, Square, and Twilio conformance. It also runs the full audit, flags open findings and uploads
-the summary for review.
+The command prints results by app and writes `packages/server/test/conformance/.report/summary.json`. CI requires
+conformance for the six apps whose descriptions are pinned to a commit: Stripe, Square, Twilio, Cloudflare, Lob, and
+Resend. It also runs the full audit of all eleven, flags any new finding and uploads the summary for review.
 
 - `✗` identifies a mismatch with the operation, HTTP status, field, and example test.
 - `?` identifies an observed route without a matching description. This can indicate missing conformance coverage.
@@ -37,23 +42,26 @@ the summary for review.
 A failed server test, unexplained finding, or selected app with zero observations makes the command exit nonzero.
 Use an allowance only for an intentional emulator behavior or a documented difference between published sources.
 
-## Verification on November 26, 2026
+## Verification on November 27, 2026
 
-The full run passed all 1,083 server tests. The conformance report recorded the following results for traffic
-observed during those tests. Counts describe distinct findings in the report. Multiple findings can describe
-different fields of one response or gaps in the published description.
+The full run passed all 1,219 server tests. The conformance report recorded the following results for traffic
+observed during those tests, with no unexplained difference in any app. Each allowance is listed in the report with
+its reason.
 
-| App | Response and webhook observations | Schema or documented behavior findings | Routes without a matching description |
-| --- | ---: | ---: | ---: |
-| Cloudflare | 124 | 13 | 0 |
-| Google | 311 | 6 | 9 |
-| Lob | 124 | 57 | 1 |
-| PayPal | 348 | 0 | 1 |
-| Resend | 248 | 11 | 2 |
-| Square | 244 | 0 | 0 |
-| Stripe | 884 | 0 | 0 |
-| Twilio | 536 | 0 | 0 |
-| Vercel | 77 | 64 | 2 |
+| App | Description checked against | Response and webhook observations | Unexplained differences |
+| --- | --- | ---: | ---: |
+| Cloudflare | api-schemas `904c543` (2026-11-27) | 129 | 0 |
+| Google | discovery revisions of 2026-11-16 to 11-26; Maps 1.22.5 | 324 | 0 |
+| Lob | lob-openapi `3d9baef` (1.22.0) | 124 | 0 |
+| Mailgun | documentation.mailgun.com, 3.0.0 | 211 | 0 |
+| PayPal | developer.paypal.com: Orders 2.36, Payments 2.12, Webhooks 1.11 | 383 | 0 |
+| Quo | cdn.quo.com: 2026-03-30 and v1 | 250 | 0 |
+| Resend | resend-openapi `5ac8a5f` (1.5.1) | 248 | 0 |
+| Square | connect-api-specification `674f83e` (2026-11-18) | 262 | 0 |
+| Stripe | stripe/openapi `0f6d4df` (2026-11-18.endive) | 1,097 | 0 |
+| Twilio | twilio-oai `090e165` | 542 | 0 |
+| Vercel | openapi.vercel.sh, downloaded 2026-11-27 | 77 | 0 |
 
-The remaining 166 findings include Lob mail resource shapes, Vercel project and deployment metadata,
-and Google OAuth and Routes coverage. The full conformance command exits nonzero while these are open.
+The other ten fakes (OpenAI, Anthropic, fal, Clerk, GitHub, Linear, QuickBooks, Zoho Books, Meta, ABC Supply) have no
+conformance config: they are checked by the server suite, through the vendors' SDKs where one exists. Clerk, GitHub,
+Zoho and OpenAI publish API descriptions that a config could use.

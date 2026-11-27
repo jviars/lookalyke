@@ -1,8 +1,9 @@
 /**
  * Quo's current API (Quo-Api-Version 2026-03-30): the same account, number and texts as v1, at paths without /v1.
  * Built from Quo's published OpenAPI spec for 2026-03-30 and its webhook docs:
- *   - every request needs the Quo-Api-Version header (there is no default);
- *   - errors are { title, message, docs, errors? }, with Quo's named refusals in `title` ("User Opted Out");
+ *   - every request needs the Quo-Api-Version header (there is no default); without it, or with another version, the
+ *     answer is 400 "Unsupported or missing Quo-Api-Version header. Supported versions: 2026-03-30", with no errors[];
+ *   - errors are { title, message, docs, trace?, errors? }, with Quo's named refusals in `title` ("User Opted Out");
  *   - lists page with `limit` (1 to 50) and `after`, and answer { data, nextCursor };
  *   - webhooks are made with POST /webhooks, have numeric ids and a `whsec_` key, and are signed the Standard Webhooks
  *     way (webhook-id, webhook-timestamp, webhook-signature: v1,<base64 HMAC-SHA256 of "<id>.<timestamp>.<body>">).
@@ -14,15 +15,19 @@ import { displayNumber } from "../twilio/phones.js";
 import { prep, QUO_VERSION, refuse, sendText } from "./messages.js";
 import { formatUser, NUMBER_NAME } from "./misc.js";
 import { BUSINESS_DISPLAY, BUSINESS_E164, groupId, numberId, orgId, userId, type QHook, type QMsg, type QuoState } from "./state.js";
-import { currentError, cursorPage, E164, fieldError, isHttpUrl, iso, type FieldError } from "./util.js";
+import { currentError, cursorPage, E164, fieldError, isHttpUrl, iso, versionMessage, type FieldError } from "./util.js";
 
 type C = Context<FakeEnv>;
 
-/** Every event POST /webhooks takes (the spec's list). Only the message.* ones ever fire here: calls aren't simulated. */
+/**
+ * Every event POST /webhooks takes: the spec's list, and contact.note.created / contact.note.updated, which Quo's
+ * changelog (November 19, 2026) and its payload docs add though the spec's enum doesn't have them yet. Only the
+ * message.* ones ever fire here: calls, contacts, tasks and the rest aren't simulated.
+ */
 const EVENTS = [
   "message.received", "message.delivered", "message.failed", "message.undelivered",
   "call.ringing", "call.answered", "call.completed", "call.missed", "call.forwarded", "call.menu.selected", "call.recording.completed", "call.transcript.completed", "call.summary.completed", "call.voicemail.completed", "call.ended",
-  "contact.created", "contact.updated", "contact.deleted",
+  "contact.created", "contact.updated", "contact.deleted", "contact.note.created", "contact.note.updated",
   "integration.created", "integration.updated", "integration.deleted",
   "task.assigned", "task.created", "task.completed", "task.updated", "task.deleted", "task.unassigned", "task.reopened", "task.duedate.removed", "task.duedate.updated", "task.overdue", "task.linked", "task.unlinked",
   "a2p.registration.updated",
@@ -34,12 +39,12 @@ const SHORT_CODE = /^[0-9]{3,8}$/;
 const invalid = (errors: FieldError[]) => currentError(400, `Validation failed for ${errors.length} field${errors.length === 1 ? "" : "s"}.`, { errors });
 const notFound = (what: string) => currentError(404, `${what} was not found.`);
 
-/** The header every request needs. Missing or another version is 400, and Activity says why. */
+/** The header every request needs. Missing or another version is 400 in the one sentence api.quo.com uses, and Activity says why. */
 function versionError(lk: Lk<QuoState>, c: C): Response | null {
   const v = c.req.header("quo-api-version");
   if (v === QUO_VERSION) return null;
   lk.note({ sentence: v ? `Quo refused a request for API version ${v}: this fake has ${QUO_VERSION}` : "Quo refused a request without the Quo-Api-Version header (send 2026-03-30)", title: "Missing API version", attention: true });
-  return invalid([fieldError("/header/Quo-Api-Version", `must be one of: ${QUO_VERSION}`, "string", v)]);
+  return currentError(400, versionMessage(QUO_VERSION), { trace: true });
 }
 
 /** A route of the current API: the version check, then the handler with the sandbox's Quo ready. */
@@ -53,7 +58,8 @@ function route(app: FakeApp, method: "get" | "post" | "patch" | "delete", path: 
 
 /* ---------- how things look ---------- */
 
-function formatNumber(lk: Lk<QuoState>, restrictions: boolean) {
+/** `include` adds the opt-in sections. Business hours aren't kept here, so they are what Quo shows for a number with none stored. */
+function formatNumber(lk: Lk<QuoState>, restrictions: boolean, businessHours = false) {
   const open = { CA: "unrestricted", Intl: "restricted", US: "unrestricted" };
   return {
     id: numberId(lk),
@@ -68,6 +74,7 @@ function formatNumber(lk: Lk<QuoState>, restrictions: boolean) {
     createdAt: iso(lk.state.createdAt),
     updatedAt: iso(lk.state.createdAt),
     ...(restrictions ? { restrictions: { calling: open, messaging: open } } : {}),
+    ...(businessHours ? { businessHours: { enabled: false, timezone: "America/Los_Angeles", schedule: null } } : {}),
   };
 }
 
@@ -109,7 +116,9 @@ function sampleData(type: string) {
       id: "AC-message",
       direction: outgoing ? "outgoing" : "incoming",
       text: "hello",
-      ...(failed ? { errorCode: "30006" } : { media: [] }),
+      // Quo's samples: message.failed has an errorCode (30006) and no media; message.undelivered has both (30007).
+      ...(type === "message.failed" ? {} : { media: [] }),
+      ...(failed ? { errorCode: type === "message.failed" ? "30006" : "30007" } : {}),
       status: type.slice("message.".length),
       createdAt: "2026-04-13T12:00:00.000Z",
     },
@@ -148,6 +157,13 @@ function dateParam(q: URLSearchParams, name: string, errors: FieldError[]): numb
   return t;
 }
 
+/**
+ * `resourceIds` narrows a webhook to some phone numbers. Making one, it is a non-empty list of PN ids or ["*"] (left out
+ * means every number). Changing one, null, [] and ["*"] all clear the filter (Quo: "Pass null, [], or ["*"] to clear
+ * phone number filtering").
+ */
+const everyNumber = (ids: unknown): boolean => !Array.isArray(ids) || ids.length === 0 || (ids.length === 1 && ids[0] === "*");
+
 function checkHookBody(lk: Lk<QuoState>, b: Record<string, any>, partial: boolean, errors: FieldError[]) {
   if (b.url !== undefined || !partial) {
     if (typeof b.url !== "string") errors.push(fieldError("/body/url", b.url === undefined ? "is required" : "must be a string", "string", b.url));
@@ -162,7 +178,8 @@ function checkHookBody(lk: Lk<QuoState>, b: Record<string, any>, partial: boolea
   if (b.resourceIds !== undefined && b.resourceIds !== null) {
     const ids = b.resourceIds;
     const star = Array.isArray(ids) && ids.length === 1 && ids[0] === "*";
-    if (!Array.isArray(ids) || (!star && !ids.every((x: unknown) => typeof x === "string" && /^PN/.test(x)))) errors.push(fieldError("/body/resourceIds", "must be [\"*\"] or phone number ids (PN...)", "array", ids));
+    if (Array.isArray(ids) && !ids.length && !partial) errors.push(fieldError("/body/resourceIds", "must have at least 1 item: phone number ids (PN...) or [\"*\"]", "array", ids));
+    else if (!Array.isArray(ids) || (!star && !ids.every((x: unknown) => typeof x === "string" && /^PN/.test(x)))) errors.push(fieldError("/body/resourceIds", "must be [\"*\"] or phone number ids (PN...)", "array", ids));
     else if (!star && ids.some((x: string) => x !== numberId(lk))) errors.push(fieldError("/body/resourceIds", "names a phone number that isn't in this workspace", "array", ids));
   }
   if (b.status !== undefined && b.status !== "enabled" && b.status !== "disabled") errors.push(fieldError("/body/status", "must be enabled or disabled", "string", b.status));
@@ -209,10 +226,11 @@ export function mountCurrent(app: FakeApp) {
     if (!/^PN/.test(id)) return invalid([fieldError("/path/phoneNumberId", "must match ^PN(.*)$", "string", id)]);
     if (id !== numberId(lk)) return notFound(`Phone number ${id}`);
     const errors: FieldError[] = [];
-    const inc = checkIncludes(new URL(c.req.url).searchParams, ["restrictions", "users"], errors);
+    // `businessHours` is only on this endpoint, not on the list. The people on a number are their own endpoint (.../users), not an include.
+    const inc = checkIncludes(new URL(c.req.url).searchParams, ["restrictions", "businessHours"], errors);
     if (errors.length) return invalid(errors);
     lk.note({ sentence: `Looked at the business number ${BUSINESS_DISPLAY}`, title: "Check phone number" });
-    return json({ data: formatNumber(lk, inc.includes("restrictions")) });
+    return json({ data: formatNumber(lk, inc.includes("restrictions"), inc.includes("businessHours")) });
   });
 
   route(app, "get", "/phone-numbers/:id/users", (lk, c) => {
@@ -365,7 +383,7 @@ export function mountCurrent(app: FakeApp) {
       url: b.url,
       key: `whsec_${randomBytes(32).toString("base64")}`,
       events: [...new Set<string>(b.events)],
-      resourceIds: Array.isArray(b.resourceIds) ? b.resourceIds : ["*"],
+      resourceIds: everyNumber(b.resourceIds) ? ["*"] : b.resourceIds,
       createdAt: now,
       updatedAt: now,
     };
@@ -398,7 +416,7 @@ export function mountCurrent(app: FakeApp) {
     }
     if (b.url !== undefined) w.url = b.url;
     if (b.events !== undefined) w.events = [...new Set<string>(b.events)];
-    if (b.resourceIds !== undefined) w.resourceIds = Array.isArray(b.resourceIds) ? b.resourceIds : ["*"];
+    if (b.resourceIds !== undefined) w.resourceIds = everyNumber(b.resourceIds) ? ["*"] : b.resourceIds;
     if (b.status !== undefined) w.status = b.status;
     if (b.label !== undefined) w.label = b.label;
     w.updatedAt = lk.now();

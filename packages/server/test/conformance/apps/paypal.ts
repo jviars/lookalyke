@@ -1,10 +1,13 @@
 /**
- * PayPal, checked against PayPal's own OpenAPI descriptions (github.com/paypal/paypal-rest-api-specifications,
- * Apache-2.0), pinned to one commit: Orders v2, Payments v2 and Webhooks v1.
+ * PayPal, checked against the OpenAPI descriptions its developer site serves beside each API reference
+ * (https://developer.paypal.com/api/<api>/<version>/schema.json): Orders v2, Payments v2 and Webhooks v1.
+ * They are published unversioned, so `version` records each one's `info.version` and the day it was downloaded; the
+ * download is kept in test/conformance/.cache. (github.com/paypal/paypal-rest-api-specifications has the same files
+ * under Apache-2.0 but stopped at Orders 2.32 in April 2026; the site is at 2.36.)
  */
 import type { AppConformance, Issue, ResponseSeen, SpecSource } from "../types.js";
 
-const PAYPAL_SHA = "90e8041ffe02d80c452d2b476bedd59a8d219bdc";
+const DOWNLOADED = "downloaded 2026-11-27";
 
 /**
  * A few `pattern`s in PayPal's descriptions (the email address one, two invoice/description ones) are not valid
@@ -26,17 +29,17 @@ function dropBrokenPatterns(node: any): any {
   return node;
 }
 
-const pp = (name: string, file: string, version: string): SpecSource => ({
+const pp = (name: string, api: string, version: string): SpecSource => ({
   name,
-  url: `https://raw.githubusercontent.com/paypal/paypal-rest-api-specifications/${PAYPAL_SHA}/openapi/${file}.json`,
-  version: `${version} (${PAYPAL_SHA.slice(0, 12)})`,
-  license: "Apache-2.0",
+  url: `https://developer.paypal.com/api/${api}/schema.json`,
+  version: `${version} (${DOWNLOADED})`,
+  license: "PayPal's published API description (Apache-2.0 in its GitHub mirror)",
   transform: dropBrokenPatterns,
 });
 
-export const ordersSpec = pp("paypal-orders", "checkout_orders_v2", "Orders v2 2.32");
-export const paymentsSpec = pp("paypal-payments", "payments_payment_v2", "Payments v2 2.12");
-export const webhooksSpec = pp("paypal-webhooks", "notifications_webhooks_v1", "Webhooks v1 1.11");
+export const ordersSpec = pp("paypal-orders", "orders/v2", "Orders v2 2.36");
+export const paymentsSpec = pp("paypal-payments", "payments/v2", "Payments v2 2.12");
+export const webhooksSpec = pp("paypal-webhooks", "webhooks/v1", "Webhooks v1 1.11");
 
 // The OAuth token response is described separately from Orders and Payments.
 // https://developer.paypal.com/api/rest/authentication/
@@ -76,6 +79,7 @@ const paypal: AppConformance = {
   ],
   allowed: [
     { op: /^(GET|POST) \/checkoutnow$/, issue: /^unmatched$/, why: "Lookalyke serves a local buyer approval page outside the PayPal REST API." },
+    { op: "GET /v1/identity/oauth2/userinfo", issue: /^unmatched$/, why: "Log in with PayPal's guide documents this call (GET /v1/identity/oauth2/userinfo?schema=paypalv1.1); the Identity description on the developer site covers only the OpenID Connect variant, /v1/identity/openidconnect/userinfo. paypal.test.ts asserts the answer." },
     { op: /^GET \/v1\/notifications\/certs\/CERT-LK-[^/]+$/, issue: /^unmatched$/, why: "Lookalyke publishes a local certificate for verifying its fake PayPal webhook signatures." },
   ],
 };

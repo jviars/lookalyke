@@ -4,6 +4,7 @@
  *
  * Nothing here knows about HTTP, so a route, a batch item and a trigger all go through the same code.
  */
+import crypto from "node:crypto";
 import type { Lk } from "../../define-app.js";
 import {
   ACCOUNT_TYPES,
@@ -262,6 +263,9 @@ function buildInvoice(ctx: Ctx, input: any, existing: any | undefined, sparse: b
   rec.AllowOnlinePayment ??= false;
   rec.AllowOnlineCreditCardPayment ??= false;
   rec.AllowOnlineACHPayment ??= false;
+  // PayPal and Affirm as invoice payment options: added in July 2026, shown as false in Intuit's sample answers.
+  rec.AllowOnlinePayPalPayment ??= false;
+  rec.AllowOnlineAffirmPayment ??= false;
   rec.CurrencyRef ??= { ...USD };
   if (cust.BillAddr && !rec.BillAddr) rec.BillAddr = cust.BillAddr;
   if (cust.ShipAddr && !rec.ShipAddr) rec.ShipAddr = cust.ShipAddr;
@@ -331,6 +335,34 @@ function buildPayment(ctx: Ctx, input: any, existing: any | undefined, sparse: b
   rec.ProcessPayment ??= false;
   rec.UnappliedAmt = round2(rec.TotalAmt - applied);
   return rec;
+}
+
+/**
+ * What QuickBooks does to the payments on an invoice that is voided (docs/workflows/manage-linked-transactions): "Each
+ * Payment object is reset to its unapplied state: the voided payment amount is added back to the Payment.UnappliedAmt
+ * attribute" and "the Payment.Line.LinkedTxn elements related to the voided invoice are cleared". A payment line here is
+ * only ever the amount put toward its linked invoices, so a line left with no link goes, and `recompute` then counts
+ * its amount as unapplied. Returns the payments that changed.
+ */
+function unapplyFrom(st: QbState, invoiceId: string): any[] {
+  const freed: any[] = [];
+  for (const p of st.data.Payment) {
+    let hit = false;
+    const lines: any[] = [];
+    for (const l of p.Line ?? []) {
+      const kept = (l.LinkedTxn ?? []).filter((t: any) => !(t.TxnType === "Invoice" && t.TxnId === invoiceId));
+      if (kept.length === (l.LinkedTxn ?? []).length) lines.push(l);
+      else {
+        hit = true;
+        if (kept.length) lines.push({ ...l, LinkedTxn: kept });
+      }
+    }
+    if (hit) {
+      p.Line = lines;
+      freed.push(p);
+    }
+  }
+  return freed;
 }
 
 const linkedInvoiceIds = (payment: any): string[] => [...new Set<string>((payment?.Line ?? []).flatMap((l: any) => (l.LinkedTxn ?? []).filter((t: any) => t.TxnType === "Invoice").map((t: any) => String(t.TxnId))))];
@@ -431,8 +463,8 @@ function removeOrVoid(ctx: Ctx, entity: "Invoice" | "Payment", input: any, op: "
 
   if (entity === "Invoice") {
     const applied = appliedTo(st, rec.Id);
-    if (applied > 0) throw businessRule(`Business Validation Error: This invoice has payments applied to it. Delete or unlink the payments first.`, `${money(applied)} of payments are applied to invoice ${invoiceName(rec)}; remove them before ${op === "void" ? "voiding" : "deleting"} it.`);
     if (op === "delete") {
+      if (applied > 0) throw businessRule(`Business Validation Error: This invoice has payments applied to it. Delete or unlink the payments first.`, `${money(applied)} of payments are applied to invoice ${invoiceName(rec)}; remove them before deleting it.`);
       st.data.Invoice.splice(st.data.Invoice.indexOf(rec), 1);
       recompute(st);
       changed(ctx, "Invoice", rec.Id, "Delete");
@@ -443,9 +475,18 @@ function removeOrVoid(ctx: Ctx, entity: "Invoice" | "Payment", input: any, op: "
     rec.TotalAmt = 0;
     rec.PrivateNote = "Voided";
     touch(rec, now);
+    const freed = unapplyFrom(st, rec.Id);
     recompute(st);
     changed(ctx, "Invoice", rec.Id, "Void");
-    return { body: { Invoice: rec }, sentence: `Voided invoice ${invoiceName(rec)} for ${rec.CustomerRef.name} (was ${money(was)})`, title: `Void invoice ${invoiceName(rec)}` };
+    for (const p of freed) {
+      touch(p, now);
+      changed(ctx, "Payment", p.Id, "Update");
+    }
+    return {
+      body: { Invoice: rec },
+      sentence: `Voided invoice ${invoiceName(rec)} for ${rec.CustomerRef.name} (was ${money(was)})${applied > 0 ? `; ${money(applied)} of payments on it went back to unapplied` : ""}`,
+      title: `Void invoice ${invoiceName(rec)}`,
+    };
   }
 
   const affected = linkedInvoiceIds(rec);
@@ -489,24 +530,71 @@ export function sendInvoice(ctx: Ctx, id: string, sendTo: string | undefined): R
 /* Webhooks                                                            */
 /* ------------------------------------------------------------------ */
 
-/** Sends what changed as one webhook, the shape QuickBooks posts: { eventNotifications: [{ realmId, dataChangeEvent: { entities } }] }. */
+/**
+ * The verb in a CloudEvents `type` for each thing that can happen to a record. Intuit's docs show created, updated and
+ * merged (docs/develop/webhooks/configure-webhooks and .../data-objects) and its sample app shows deleted
+ * (IntuitDeveloper/SampleApp-Webhooks-Java-Cloudevents). It publishes no name for Void or Emailed; `void` and `emailed`
+ * are what a third-party guide (Hookdeck) reports seeing, which is the best there is to go on.
+ */
+const CLOUD_VERB: Record<Operation, string> = { Create: "created", Update: "updated", Delete: "deleted", Void: "void", Emailed: "emailed" };
+
+/** "qbo.invoice.created.v1": Intuit's `namespace.entitytype.eventname.version`. */
+export const cloudEventType = (name: string, operation: Operation) => `qbo.${name.toLowerCase()}.${CLOUD_VERB[operation]}.v1`;
+
+/**
+ * Sends what changed as one webhook.
+ *
+ * The body is Intuit's CloudEvents format, the only one its docs describe now: a JSON array with one event per changed
+ * record, each naming its company in `intuitaccountid`. `source` is "intuit." and an opaque value Intuit says to ignore;
+ * here it is made from the company id so it stays the same for a sandbox. `data` is empty, as in Intuit's own example
+ * (it carries something only in cases this fake has none of, such as a merge's `deletedid`).
+ *
+ * A sandbox with the `legacyWebhooks` setting on gets the format Intuit used before (and asked every app to move off by
+ * May 15, 2026): { eventNotifications: [{ realmId, dataChangeEvent: { entities } }] }. The signature is the same for both.
+ */
 export function flushChanges(lk: Lk<QbState>, changes: Change[]) {
   const seen = new Set<string>();
-  const entities: Array<{ name: Entity; id: string; operation: Operation; lastUpdated: string }> = [];
+  const entities: Array<{ name: Entity; id: string; operation: Operation; at: number }> = [];
   for (const c of changes) {
     const key = `${c.name}:${c.id}:${c.operation}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    entities.push({ name: c.name, id: c.id, operation: c.operation, lastUpdated: new Date(Math.floor(c.at / 1000) * 1000).toISOString() });
+    entities.push({ name: c.name, id: c.id, operation: c.operation, at: c.at });
   }
   changes.length = 0;
   if (!entities.length) return [];
   const first = entities[0]!;
+  const sentence = `Sent QuickBooks webhook: ${entities.map((e) => `${e.name} ${e.operation}`).join(", ")}`;
+  const realm = realmOf(lk);
+  if (lk.settings.legacyWebhooks) {
+    return lk.emit({
+      type: `${first.name}.${first.operation}`,
+      payload: { eventNotifications: [{ realmId: realm, dataChangeEvent: { entities: entities.map((e) => ({ name: e.name, id: e.id, operation: e.operation, lastUpdated: new Date(Math.floor(e.at / 1000) * 1000).toISOString() })) } }] },
+      sentence,
+    });
+  }
+  const source = `intuit.${crypto.createHash("sha256").update(realm).digest("base64")}`;
   return lk.emit({
-    type: `${first.name}.${first.operation}`,
-    payload: { eventNotifications: [{ realmId: realmOf(lk), dataChangeEvent: { entities } }] },
-    sentence: `Sent QuickBooks webhook: ${entities.map((e) => `${e.name} ${e.operation}`).join(", ")}`,
+    type: cloudEventType(first.name, first.operation),
+    payload: entities.map((e) => ({
+      specversion: "1.0",
+      id: crypto.randomUUID(),
+      source,
+      type: cloudEventType(e.name, e.operation),
+      datacontenttype: "application/json",
+      time: new Date(e.at).toISOString(),
+      intuitentityid: e.id,
+      intuitaccountid: realm,
+      data: {},
+    })),
+    sentence,
   });
 }
 
-export const EVENTS = ["Customer", "Item", "Account", "Invoice", "Payment"].flatMap((name) => ["Create", "Update", "Delete"].map((op) => `${name}.${op}`)).concat(["Invoice.Void", "Invoice.Emailed", "Payment.Void"]);
+const NAMES = ["Customer", "Item", "Account", "Invoice", "Payment"];
+const LEGACY_EVENTS = NAMES.flatMap((name) => ["Create", "Update", "Delete"].map((op) => `${name}.${op}`)).concat(["Invoice.Void", "Invoice.Emailed", "Payment.Void"]);
+/** Every event name this fake can send: the CloudEvents types first, then the legacy names a sandbox with `legacyWebhooks` on sends. */
+export const EVENTS = LEGACY_EVENTS.map((e) => {
+  const [name, op] = e.split(".") as [string, Operation];
+  return cloudEventType(name, op);
+}).concat(LEGACY_EVENTS);

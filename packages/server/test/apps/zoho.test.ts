@@ -170,10 +170,15 @@ describe("Zoho Books: tokens and the shape of its errors", () => {
     }
   });
 
-  it("has no practical webhook surface: events are empty and the notes say where it differs", () => {
+  it("sends no webhooks: events are empty, and the notes say the real one does (from workflow rules) and this fake does not", () => {
     expect(zohoApp.events ?? []).toEqual([]);
     expect(zohoApp.notes!.length).toBeGreaterThan(3);
-    expect(zohoApp.notes!.join(" ")).toMatch(/no webhooks/i);
+    const notes = zohoApp.notes!.join(" ");
+    expect(notes).toMatch(/real Zoho Books sends webhooks from workflow rules/);
+    expect(notes).toMatch(/X-Zoho-Webhook-Signature/);
+    expect(notes).toMatch(/this fake has no workflow rules and sends none/);
+    // nothing claims Zoho Books itself has none
+    expect(notes).not.toMatch(/Zoho Books (has|sends) no webhooks/i);
   });
 });
 
@@ -314,6 +319,23 @@ describe("Zoho Books: contacts", () => {
     expect(badSort.body.code).toBe(1);
   });
 
+  it("sorts items by the columns Zoho names: name, rate and tax_name", async () => {
+    const box = fresh("zoho-item-sort");
+    const b = books(box);
+    await item(b, "B mid", 50);
+    await item(b, "A dear", 90);
+    await item(b, "C cheap", 10);
+    const names = async (query: Record<string, string>) => (await b.get("/items", { query })).body.items.map((i: any) => i.name);
+    expect(await names({ sort_column: "rate", sort_order: "A" })).toEqual(["C cheap", "B mid", "A dear"]);
+    expect(await names({ sort_column: "name", sort_order: "D" })).toEqual(["C cheap", "B mid", "A dear"]);
+    // items here carry no tax, so tax_name is accepted and leaves the order alone
+    const byTax = await b.get("/items", { query: { sort_column: "tax_name" } });
+    expect(byTax.status).toBe(200);
+    expect(byTax.body.items).toHaveLength(3);
+    expect(byTax.body.page_context).toMatchObject({ sort_column: "tax_name", sort_order: "A" });
+    expect((await b.get("/items", { query: { sort_column: "no_such_column" } })).status).toBe(400);
+  });
+
   it("gets, updates and deletes a contact; one with transactions can only be marked inactive", async () => {
     const b = books(srv.sandbox);
     const c = await customer(b, unique("Update Co"));
@@ -365,7 +387,7 @@ describe("Zoho Books: items", () => {
     expect((await b.get(`/items/${it1.item_id}`)).body.item.rate).toBe(95);
     const put = await b.put(`/items/${it1.item_id}`, { json: { rate: 105, name: "Mulch delivery" } });
     expect(put.status).toBe(200);
-    expect(put.body.message).toBe("Item details have been updated.");
+    expect(put.body.message).toBe("Item details have been saved.");
     expect(put.body.item).toMatchObject({ rate: 105, name: "Mulch delivery" });
 
     expect((await b.post(`/items/${it1.item_id}/inactive`)).body.message).toBe("The item has been marked as inactive.");
@@ -475,7 +497,7 @@ describe("Zoho Books: invoices", () => {
     const mailed = await invoice(b, c.contact_id);
     const email = await b.post(`/invoices/${mailed.invoice_id}/email`, { json: { to_mail_ids: ["billing@statusco.example"], subject: "Your invoice", body: "Thanks!" } });
     expect(email.status).toBe(200);
-    expect(email.body).toEqual({ code: 0, message: "The invoice has been emailed." });
+    expect(email.body).toEqual({ code: 0, message: "Your invoice has been sent." });
     const after = (await b.get(`/invoices/${mailed.invoice_id}`)).body.invoice;
     expect(after).toMatchObject({ status: "sent", is_emailed: true });
     // with no address given it goes to the customer's primary contact person
@@ -709,22 +731,29 @@ describe("Zoho Books: OAuth (the accounts server at <address>/zoho)", () => {
     expect(crossed.body.code).toBe(57);
   });
 
-  it("refuses a wrong client secret, a missing client id and an unknown grant type", async () => {
+  it("refuses a wrong client secret, a missing client id and an unknown grant type, each under Zoho's name for it", async () => {
     const box = fresh("zoho-oauth-bad");
+    // Zoho: invalid_client_secret is a client_secret that is missing or wrong
     const wrong = await post(tokenUrl(), { grant_type: "client_credentials", client_id: box.publicKey, client_secret: "lk_secret_0000000000000000" });
     expect(wrong.status).toBe(400);
-    expect(wrong.body).toEqual({ error: "invalid_client" });
+    expect(wrong.body).toEqual({ error: "invalid_client_secret" });
     const none = await post(tokenUrl(), { grant_type: "client_credentials", client_id: box.publicKey });
     expect(none.status).toBe(400);
-    expect(none.body.error).toBe("invalid_client");
+    expect(none.body.error).toBe("invalid_client_secret");
+    // invalid_client is a client_id that is missing
     const noId = await post(tokenUrl(), { grant_type: "client_credentials", client_secret: box.secretKey });
     expect(noId.body.error).toBe("invalid_client");
+    // a secret no sandbox owns (the sandbox is found by it, so nothing else can be checked)
     const stranger = await post(tokenUrl(), { grant_type: "client_credentials", client_id: "1000.NOBODY", client_secret: "lk_secret_0000000000000000" });
     expect(stranger.status).toBe(400);
-    expect(stranger.body).toEqual({ error: "invalid_client" });
+    expect(stranger.body).toEqual({ error: "invalid_client_secret" });
+    // Zoho files a grant_type it does not know under invalid_client; one left out is a plain 400
     const grant = await post(tokenUrl(), { grant_type: "password", client_id: "x", client_secret: box.secretKey });
     expect(grant.status).toBe(400);
-    expect(grant.body.error).toBe("invalid_request");
+    expect(grant.body.error).toBe("invalid_client");
+    const noGrant = await post(tokenUrl(), { client_id: "x", client_secret: box.secretKey });
+    expect(noGrant.status).toBe(400);
+    expect(noGrant.body.error).toBe("invalid_request");
     const noRefresh = await post(tokenUrl(), { grant_type: "refresh_token", client_id: "x", client_secret: box.secretKey });
     expect(noRefresh.body.error).toBe("invalid_code");
   });
@@ -802,6 +831,11 @@ describe("Zoho Books: OAuth (the accounts server at <address>/zoho)", () => {
     const mismatch = await post(tokenUrl(), { grant_type: "authorization_code", ...creds, redirect_uri: "https://evil.example/callback", code });
     expect(mismatch.status).toBe(400);
     expect(mismatch.body.error).toBe("invalid_redirect_uri");
+    // Zoho's invalid_redirect_uri covers a redirect_uri that is missing too; neither refusal uses the code up
+    const missing = await post(tokenUrl(), { grant_type: "authorization_code", ...creds, code });
+    expect(missing.status).toBe(400);
+    expect(missing.body).toEqual({ error: "invalid_redirect_uri" });
+    expect(rowsOf(box).some((r) => r.sentence === "Zoho turned down a token request: no redirect_uri was sent")).toBe(true);
     const ok = await post(tokenUrl(), { grant_type: "authorization_code", ...creds, redirect_uri: redirect, code });
     expect(ok.status).toBe(200);
     expect(ok.body.refresh_token).toBeUndefined();
@@ -851,6 +885,33 @@ describe("Zoho Books: OAuth (the accounts server at <address>/zoho)", () => {
     expect((await b.get("/contacts")).status).toBe(200);
     const row = rowsOf(box).find((r) => r.httpStatus === 401 && r.sentence.includes("access token"));
     expect(row?.detail.whyFailed?.text).toMatch(/expired/);
+  });
+
+  it("asks for the CREATE scope on every POST, the ones that only change a record too, and UPDATE only on PUT", async () => {
+    const box = fresh("zoho-oauth-post-scope");
+    const b = books(box);
+    const c = await customer(b, "Scope Co");
+    const thing = await item(b, "Scope item", 10);
+    const inv = await invoice(b, c.contact_id);
+    const toVoid = await invoice(b, c.contact_id);
+    const tokenFor = async (scope: string) => (await post(tokenUrl(), { grant_type: "client_credentials", client_id: "x", client_secret: box.secretKey, scope })).body.access_token as string;
+    const create = await tokenFor("ZohoBooks.invoices.CREATE,ZohoBooks.contacts.CREATE,ZohoBooks.settings.CREATE");
+    const update = await tokenFor("ZohoBooks.invoices.UPDATE,ZohoBooks.contacts.UPDATE,ZohoBooks.settings.UPDATE");
+    const actions = [`/invoices/${inv.invoice_id}/status/sent`, `/invoices/${toVoid.invoice_id}/status/void`, `/contacts/${c.contact_id}/inactive`, `/contacts/${c.contact_id}/active`, `/items/${thing.item_id}/inactive`, `/items/${thing.item_id}/active`];
+    // UPDATE alone is not enough for a POST ...
+    for (const path of actions) {
+      const r = await b.post(path, { token: update });
+      expect(r.status, path).toBe(401);
+      expect(r.body.code, path).toBe(57);
+    }
+    expect(rowsOf(box).some((r) => r.sentence === "Zoho Books turned away a request: the token's scope does not allow ZohoBooks.invoices.CREATE")).toBe(true);
+    // ... CREATE is what Zoho's API files ask for
+    for (const path of actions) expect((await b.post(path, { token: create })).status, path).toBe(200);
+    expect((await b.post(`/invoices/${inv.invoice_id}/email`, { token: create, json: { to_mail_ids: ["a@scope.example"] } })).status).toBe(200);
+    // and PUT is the one that needs UPDATE
+    expect((await b.put(`/contacts/${c.contact_id}`, { token: create, json: { notes: "no" } })).status).toBe(401);
+    expect((await b.put(`/contacts/${c.contact_id}`, { token: update, json: { notes: "yes" } })).status).toBe(200);
+    expect((await b.put(`/items/${thing.item_id}`, { token: update, json: { rate: 11 } })).status).toBe(200);
   });
 
   it("revoking an access token stops that token only", async () => {
@@ -978,7 +1039,7 @@ describe("Zoho Books: Busy spring week, triggers and Saved data", () => {
     const pine = contacts.find((c: any) => c.contact_name === "Pine Court Dental");
     expect(pine.outstanding_receivable_amount).toBe(690);
     expect(contacts.find((c: any) => c.contact_name === "Harbor Street Bakery").outstanding_receivable_amount).toBe(0);
-    // loading it sent nothing anywhere (and Zoho Books has no webhooks to send)
+    // loading it sent nothing anywhere (this fake sends no Zoho webhooks)
     expect(srv.core.store.listDeliveries(box.id, { limit: 50 })).toHaveLength(0);
   });
 
@@ -1004,6 +1065,8 @@ describe("Zoho Books: Busy spring week, triggers and Saved data", () => {
 
     const out = await srv.core.withLkAsync(box.id, "zoho", async (lk) => trigger.run(lk, {}));
     expect(out.message).toMatch(/^Cedar Hollow Apartments paid \$1,860\.00 on invoice INV-001029, now paid in full \(payment \d{15,}\)\./);
+    // it does not say Zoho Books has no webhooks: the real one sends them from workflow rules, this fake sends none
+    expect(out.message).toMatch(/This fake sends no Zoho webhooks \(the real one sends them only from workflow rules you set up\), so your app finds out by asking\.$/);
     const after = (await b.get(`/invoices/${oldest.invoice_id}`)).body.invoice;
     expect(after).toMatchObject({ status: "paid", balance: 0, payment_made: 1860 });
     expect(after.payments).toHaveLength(1);

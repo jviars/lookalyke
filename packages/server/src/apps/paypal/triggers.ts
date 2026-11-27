@@ -74,7 +74,7 @@ export const paypalTriggers: Trigger<PayPalState>[] = [
       approveOrder(lk, order, { buyer: buyer ?? BUYERS[0] });
       captureOrder(lk, order, {}, { ignoreSetting: true });
       const capture = order.purchase_units[0].payments.captures[0];
-      return { message: `${buyerName(order)} paid ${orderTotal(order)} (order ${order.id}, capture ${capture.id}).${sentTo(lk, ["PAYMENT.CAPTURE.COMPLETED", "CHECKOUT.ORDER.COMPLETED"])}` };
+      return { message: `${buyerName(order)} paid ${orderTotal(order)} (order ${order.id}, capture ${capture.id}).${sentTo(lk, ["PAYMENT.CAPTURE.COMPLETED"])}` };
     },
   },
   {
@@ -102,7 +102,7 @@ export const paypalTriggers: Trigger<PayPalState>[] = [
       const order = newOrder(lk, params);
       approveOrder(lk, order, { buyer: findBuyer(params.buyer) ?? BUYERS[0] });
       const capture = denyOrderCapture(lk, order);
-      return { message: `PayPal denied the ${pretty(capture.amount)} payment from ${buyerName(order)} (capture ${capture.id}, DECLINED).${sentTo(lk, ["PAYMENT.CAPTURE.DENIED", "CHECKOUT.ORDER.APPROVED"])}` };
+      return { message: `PayPal declined the ${pretty(capture.amount)} payment from ${buyerName(order)} (capture ${capture.id}, DECLINED).${sentTo(lk, ["PAYMENT.CAPTURE.DECLINED", "CHECKOUT.ORDER.APPROVED"])}` };
     },
   },
 ];

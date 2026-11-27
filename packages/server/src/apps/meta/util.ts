@@ -8,7 +8,7 @@
 import { json, readBody, type FakeContext, type Lk, type Note } from "../../define-app.js";
 import { randomBase62 } from "../../ids.js";
 import { redactString } from "../../redact.js";
-import { GRAPH_VERSION, type MetaState, type PageRec, type TokenRec } from "./state.js";
+import { appIdOf, GRAPH_VERSION, GRAPH_VERSIONS, LATEST_GRAPH_VERSION, type MetaState, type PageRec, type TokenRec } from "./state.js";
 
 /* ---------------------------------------------------------------------------------------------------------------- */
 /* errors and headers                                                                                               */
@@ -24,10 +24,22 @@ export interface GraphErrorOpts {
 }
 
 const fbtrace = () => `A${randomBase62(22)}`;
-/** The version in the URL (`/v19.0/...`), or the default one. */
-export const versionOf = (path: string) => /^\/(v\d+\.\d+)(\/|$)/.exec(path)?.[1] ?? GRAPH_VERSION;
+const asked = (path: string) => /^\/(v\d+\.\d+)(\/|$)/.exec(path)?.[1];
+/**
+ * The version a request is answered as (the `facebook-api-version` header): the one in the URL when Graph still
+ * serves it, otherwise the oldest usable one (no version, or an expired one such as /v19.0/).
+ */
+export const versionOf = (path: string) => {
+  const v = asked(path);
+  return v && GRAPH_VERSIONS.includes(v) ? v : GRAPH_VERSION;
+};
+/** A version Graph has never had (/v28.0/ today, /v21.5/): it answers 400 "Unknown path components", not a default. */
+export const unknownVersion = (path: string) => {
+  const v = asked(path);
+  return !!v && !GRAPH_VERSIONS.includes(v) && (Number(v.slice(1)) > Number(LATEST_GRAPH_VERSION.slice(1)) || !/^v\d+\.0$/.test(v) && Number(v.slice(1)) > Number(GRAPH_VERSION.slice(1)));
+};
 const VERSION_PREFIX = /^\/v\d+\.\d+(?=\/|$)/;
-/** The path without its version: `/v19.0/me/accounts` -> `/me/accounts`. */
+/** The path without its version: `/v27.0/me/accounts` -> `/me/accounts`. */
 export const unversioned = (path: string) => path.replace(VERSION_PREFIX, "") || "/";
 
 /** The headers Graph puts on every answer. `x-app-usage` is a made-up, low, jittering percentage. */
@@ -82,10 +94,13 @@ export const permissionError = (version?: string) => graphError(403, "(#200) Per
 export function pipelineError(status: number, message: string, path = "", clientId?: string | null): Response {
   const v = versionOf(path);
   const bare = unversioned(path);
+  // Graph looks at the version before the token: one that doesn't exist is "Unknown path components" either way.
+  if (status === 401 && unknownVersion(path)) return graphError(400, `Unknown path components: ${bare}`, { code: 2500 }, v);
   if (status === 401) {
     // a token exchange asks about the app, not an access token
     if (/^\/oauth\/access_token\/?$/.test(bare)) return clientId ? graphError(400, "Invalid Client ID", { code: 101 }, v) : graphError(400, "Missing client_id parameter.", { code: 101 }, v);
     if (/^No API key/i.test(message)) {
+      if (isDebugToken(bare)) return debugTokenNeedsToken(v);
       return bare === "/me"
         ? graphError(400, "An active access token must be used to query information about the current user.", { code: 2500 }, v)
         : graphError(400, "An access token is required to request this resource.", { code: 104 }, v);
@@ -154,13 +169,27 @@ export function tokenOf(c: FakeContext, p: Params): string | null {
   return t ?? null;
 }
 
+export const isDebugToken = (barePath: string) => /^\/debug_token\/?$/.test(barePath);
+/** GET /debug_token with no access token of its own, word for word as graph.facebook.com answers it. */
+export const debugTokenNeedsToken = (version?: string) => graphError(400, "(#100) You must provide an app access token, or a user access token that is an owner or developer of the app", { code: 100 }, version);
+
+/**
+ * Who a token says you are, or Graph's code 190 with the subcode that says why not
+ * (developers.facebook.com/docs/graph-api/guides/error-handling: 458 "App Not Installed", 463 "Expired",
+ * 467 "Invalid Access Token"; 460 is "Password Changed", which never happens here).
+ */
 export function whoAsks(lk: Lk<MetaState>, token: string | null, version: string): Actor | Response {
   if (!token) return graphError(400, "An access token is required to request this resource.", { code: 104 }, version);
   if (token === lk.sandbox.secretKey) return { kind: "root" };
   const rec = lk.state.tokens[token];
+  if (rec?.revokedAt) {
+    // The person removed the app (DELETE /{user-id}/permissions). The subcode is from Meta's table; the sentence is
+    // the one developers report with it and is not printed in Meta's docs.
+    return graphError(400, `Error validating access token: The user has not authorized application ${appIdOf(lk)}.`, { code: 190, subcode: 458 }, version);
+  }
   if (!rec) {
     return /lkt_/.test(token)
-      ? graphError(400, "Error validating access token: The session is invalid because the user logged out.", { code: 190, subcode: 460 }, version)
+      ? graphError(400, "Error validating access token: The session is invalid because the user logged out.", { code: 190, subcode: 467 }, version)
       : graphError(400, "Invalid OAuth access token - Cannot parse access token", { code: 190 }, version);
   }
   if (rec.expiresAt && rec.expiresAt <= lk.now()) {

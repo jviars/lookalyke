@@ -206,6 +206,18 @@ const reqInfos = new WeakMap<object, ReqInfo>();
 export const setReqInfo = (lk: Lk<any>, info: ReqInfo) => void reqInfos.set(lk, info);
 export const reqInfo = (lk: Lk<any>): ReqInfo => reqInfos.get(lk) ?? { version: API_VERSION, idempotencyKey: null, requestId: lk.requestId ?? "" };
 
+/** Do something as if the request had named another API version (an event is shaped by the account's or its endpoint's version, not the request's). */
+export function atVersion<T>(lk: Lk<any>, version: string, fn: () => T): T {
+  const had = reqInfos.get(lk);
+  reqInfos.set(lk, { ...reqInfo(lk), version });
+  try {
+    return fn();
+  } finally {
+    if (had) reqInfos.set(lk, had);
+    else reqInfos.delete(lk);
+  }
+}
+
 /** Versions are dates (2024-06-20) with an optional name (2025-03-31.basil); they sort as text. */
 export const versionBefore = (lk: Lk<any>, date: string) => reqInfo(lk).version.slice(0, 10) < date;
 
@@ -267,6 +279,9 @@ export function listOf(items: Rec[], p: Rec, o: ListOpts, render: (r: Rec) => Re
   let rows = newestFirst(items).filter((r) => inRange(when(r)));
   const after = str(p.starting_after, "starting_after");
   const before = str(p.ending_before, "ending_before");
+  // "These parameters are mutually exclusive. You can use either the starting_after or ending_before parameter, but not
+  // both simultaneously." (docs.stripe.com/api/pagination)
+  if (after && before) bad("You cannot use both starting_after and ending_before: these parameters are mutually exclusive.", "ending_before");
   if (after) {
     const i = rows.findIndex((r) => r.id === after);
     if (i < 0) bad(`Invalid starting_after: ${after}. No such ${o.resource}.`, "starting_after", "resource_missing");
@@ -290,13 +305,20 @@ export function listOf(items: Rec[], p: Rec, o: ListOpts, render: (r: Rec) => Re
 /* Expand                                                              */
 /* ------------------------------------------------------------------ */
 
+/**
+ * The `expand[]` paths of a request. Stripe expands "up to a maximum depth of four levels - for example, the deepest
+ * expansion allowed when listing charges is `data.payment_intent.customer.default_source`" (docs.stripe.com/api/expanding_objects),
+ * so `data` counts as a level, and a longer path is refused.
+ */
 export function expandOf(p: Rec): string[] {
-  return arr(p.expand).filter((x) => typeof x === "string") as string[];
+  const paths = arr(p.expand).filter((x) => typeof x === "string") as string[];
+  for (const path of paths) if (path.split(".").length > 4) bad("You cannot expand more than 4 levels of a property", "expand");
+  return paths;
 }
 
 /**
  * Replace the ids named by `expand[]` with the objects themselves. A path is dotted (`latest_charge.balance_transaction`,
- * `data.customer` on a list, `lines.data.pricing.price_details.product`); wherever it lands on an id, `resolve` finds the object.
+ * `data.customer` on a list, `lines.data.price`); wherever it lands on an id, `resolve` finds the object.
  */
 export function expand(obj: Rec, paths: string[], resolve: (id: string) => Rec | undefined): Rec {
   if (!paths.length) return obj;
@@ -344,18 +366,22 @@ function walk(node: any, path: string[], resolve: (id: string) => Rec | undefine
 
 type Cond = { neg: boolean; field: string; op: ":" | "~" | ">" | "<" | ">=" | "<="; value: string };
 
-/** Stripe's search language: `email:'a@b.c' AND status:'open'`, `name~'ridge'`, `metadata['k']:'v'`, `amount>1000`, `-currency:'usd'`. */
+/**
+ * Stripe's search language (docs.stripe.com/search): `email:'a@b.c' AND status:'open'`, `name~'ridge'`, `amount>1000`,
+ * `-currency:'usd'`. Metadata is `metadata["k"]:"v"` in Stripe's reference and `metadata['k']:'v'` in its examples, so
+ * both quotes work; `AND`, `OR` and `NULL` are "case insensitive".
+ */
 export function parseQuery(q: string): { conds: Cond[]; join: "AND" | "OR" } {
   const text = q.trim();
   if (!text) return bad("Missing required param: query.", "query", "parameter_missing");
   const conds: Cond[] = [];
   const joins = new Set<string>();
-  const re = /\s*(?:(AND|OR)\b\s*)?(-)?((?:metadata\['[^']*'\])|[A-Za-z_][\w.]*)\s*(>=|<=|:|~|>|<)\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)"|([^\s]+))/gy;
+  const re = /\s*(?:(AND|OR)\b\s*)?(-)?((?:metadata\[(?:'[^']*'|"[^"]*")\])|[A-Za-z_][\w.]*)\s*(>=|<=|:|~|>|<)\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)"|([^\s]+))/giy;
   let m: RegExpExecArray | null;
   let last = 0;
   while ((m = re.exec(text))) {
     last = re.lastIndex;
-    if (m[1]) joins.add(m[1]);
+    if (m[1]) joins.add(m[1].toUpperCase());
     conds.push({ neg: !!m[2], field: m[3]!, op: m[4] as Cond["op"], value: (m[5] ?? m[6] ?? m[7] ?? "").replace(/\\(.)/g, "$1") });
     if (last >= text.length) break;
   }
@@ -365,15 +391,15 @@ export function parseQuery(q: string): { conds: Cond[]; join: "AND" | "OR" } {
 }
 
 function fieldValue(obj: Rec, field: string): unknown {
-  const m = /^metadata\['([^']*)'\]$/.exec(field);
-  if (m) return obj.metadata?.[m[1]!];
+  const m = /^metadata\[(?:'([^']*)'|"([^"]*)")\]$/i.exec(field);
+  if (m) return obj.metadata?.[(m[1] ?? m[2])!];
   return field.split(".").reduce((o: any, k) => (o === null || o === undefined ? undefined : o[k]), obj);
 }
 
 function matches(obj: Rec, c: Cond): boolean {
   const v = fieldValue(obj, c.field);
   let hit: boolean;
-  if (c.op === ":") hit = v === null || v === undefined ? c.value === "null" : String(v).toLowerCase() === c.value.toLowerCase();
+  if (c.op === ":") hit = v === null || v === undefined ? c.value.toLowerCase() === "null" : String(v).toLowerCase() === c.value.toLowerCase();
   else if (c.op === "~") hit = v !== null && v !== undefined && String(v).toLowerCase().includes(c.value.toLowerCase());
   else {
     const a = Number(v);

@@ -1,6 +1,7 @@
 /**
  * Twilio's magic test numbers (twilio.com/docs/iam/test-credentials). With test credentials Twilio answers these
- * numbers the same way every time, so a test suite written against test credentials gets the same answers here.
+ * numbers the same way every time, so a test suite written against test credentials gets the same answers here:
+ * for texts (messages.ts), and for calls and buying a number (account.ts).
  */
 
 /** The test number that "passes all validation" as a sender: usable as From without being on the account. */

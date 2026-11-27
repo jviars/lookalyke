@@ -1,7 +1,9 @@
 /**
- * The few Frontend API paths the plugin leaves out, which the sandbox's PUBLIC key (the publishable key) may call from
- * a browser: `GET /v1/environment` and `GET /v1/client`. They answer what Clerk's JavaScript SDK needs to start up and
- * find nobody signed in; sign-in flows through ClerkJS itself are not part of the fake (use OAuth, or the Backend API).
+ * The few Frontend API paths the plugin leaves out, which the sandbox's PUBLIC key may call from a browser:
+ * `GET /v1/environment` and `GET /v1/client`, answering an instance with nobody signed in. The public key stands in
+ * for a publishable key on these two paths only: it is not one in Clerk's format (`pk_test_` + the base64 of
+ * "<Frontend API host>$", which is how ClerkJS and `@clerk/backend` find the Frontend API), so ClerkJS itself cannot be
+ * started against this fake, and its sign-in flows are not part of it (use OAuth, or the Backend API).
  */
 import { deriveHex, randomHex } from "../../ids.js";
 import { currentLk, type EmulatorParts } from "../kit.js";

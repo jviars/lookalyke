@@ -3,7 +3,7 @@
  */
 import crypto from "node:crypto";
 import type { Lk } from "../../define-app.js";
-import { randomBase62, randomHex } from "../../ids.js";
+import { deriveHex, randomBase62, randomHex } from "../../ids.js";
 
 export interface MgDomain {
   name: string;
@@ -23,6 +23,9 @@ export interface MgDomain {
   /** Has `PUT .../verify` (or a first send) made the DNS records valid? */
   verified: boolean;
   dkim: string;
+  /** Seconds Mailgun keeps a stored message of this domain (three days unless set). Absent on a domain saved before this was kept. */
+  message_ttl?: number;
+  encrypt_incoming_message?: boolean;
 }
 
 export interface MgAttachment {
@@ -151,7 +154,13 @@ export function ensureDomain(lk: Lk<any>, st: MailgunState, name: string): { dom
   return { domain, created: true };
 }
 
-/** How a domain looks in lists and answers. */
+/** Three days: how long Mailgun keeps a stored message unless the domain says otherwise. */
+export const DEFAULT_MESSAGE_TTL = 259_200;
+
+/** The account's id, as webhooks and the Logs API carry it (`account.id`). Worked out from the PUBLIC key so it repeats. */
+export const accountId = (lk: Lk<any>) => deriveHex(`${lk.sandbox.publicKey}:mailgun:account`, 24);
+
+/** How a domain looks in lists and answers (the v4 domain object, which requires `encrypt_incoming_message` and `message_ttl`). */
 export const domainView = (d: MgDomain) => ({
   created_at: rfc(d.created_at),
   id: d.id,
@@ -167,6 +176,8 @@ export const domainView = (d: MgDomain) => ({
   web_scheme: d.web_scheme,
   wildcard: d.wildcard,
   use_automatic_sender_security: d.use_automatic_sender_security,
+  encrypt_incoming_message: d.encrypt_incoming_message ?? false,
+  message_ttl: d.message_ttl ?? DEFAULT_MESSAGE_TTL,
 });
 
 export function dnsRecords(d: MgDomain) {

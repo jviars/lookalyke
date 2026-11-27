@@ -172,7 +172,7 @@ describe("Twilio messages through the official SDK", () => {
 describe("Twilio's errors", () => {
   it("validates the common mistakes in Twilio's own format", async () => {
     const cases: Array<[Record<string, string>, number]> = [
-      [{ From: BUSINESS, Body: "hi" }, 21201],
+      [{ From: BUSINESS, Body: "hi" }, 21604], // the texting error; 21201 is the one for a call with no To
       [{ To: "12", From: BUSINESS, Body: "hi" }, 21211],
       [{ To: DANA, Body: "hi" }, 21603],
       [{ To: DANA, From: "+15550999999", Body: "hi" }, 21606],
@@ -201,13 +201,25 @@ describe("Twilio's errors", () => {
     const wrongToken = await fetch(`${srv.url}/twilio/2010-04-01/Accounts/${acct}/Messages.json`, { headers: { authorization: basic(acct, "lk_secret_0000000000000000") } });
     expect(wrongToken.status).toBe(401);
     expect(await wrongToken.json()).toMatchObject({ code: 20003, status: 401, more_info: "https://www.twilio.com/docs/errors/20003" });
+    expect(wrongToken.headers.get("www-authenticate")).toBe('Basic realm="Twilio API"');
+    // the three answers below are api.twilio.com's own, word for word: no `detail`, and the two headers
     const noAuth = await fetch(`${srv.url}/twilio/2010-04-01/Accounts/${acct}/Messages.json`);
     expect(noAuth.status).toBe(401);
+    expect(noAuth.headers.get("www-authenticate")).toBe('Basic realm="Twilio API"');
+    expect(noAuth.headers.get("x-twilio-error-code")).toBe("20003");
+    expect(await noAuth.json()).toEqual({ code: 20003, message: "Authentication Error - No credentials provided", more_info: "https://www.twilio.com/docs/errors/20003", status: 401 });
+    const notASid = await fetch(`${srv.url}/twilio/2010-04-01/Accounts/${acct}/Messages.json`, { headers: { authorization: basic("bob") } });
+    expect(await notASid.json()).toEqual({ code: 20003, message: "Authentication Error - invalid username", more_info: "https://www.twilio.com/docs/errors/20003", status: 401 });
+    const badKey = await fetch(`${srv.url}/twilio/2010-04-01/Accounts/${acct}/Messages.json`, { headers: { authorization: basic(`SK${"0".repeat(32)}`, "wrong") } });
+    expect(badKey.status).toBe(401);
+    expect(badKey.headers.get("x-twilio-error-code")).toBe("70051");
+    expect(await badKey.json()).toEqual({ code: 70051, message: "The authorization with Key failed", more_info: "https://www.twilio.com/docs/errors/70051", status: 401 });
     const other = await raw(`/2010-04-01/Accounts/AC${"0".repeat(32)}/Messages.json`);
     expect(other.status).toBe(404);
     expect(await other.json()).toMatchObject({ code: 20404, status: 404 });
     const wrongUser = await fetch(`${srv.url}/twilio/2010-04-01/Accounts/${acct}/Messages.json`, { headers: { authorization: basic(`AC${"1".repeat(32)}`) } });
     expect(wrongUser.status).toBe(401);
+    expect(((await wrongUser.json()) as any).message).toBe(`auth account AC${"1".repeat(32)} does not exist`);
     // and the key is never in any answer
     expect(JSON.stringify(await (await raw(`/2010-04-01/Accounts/${acct}.json`)).json())).not.toContain(srv.sandbox.secretKey);
   });
@@ -225,6 +237,19 @@ describe("Twilio's errors", () => {
 });
 
 describe("status callbacks and signatures", () => {
+  it("a StatusCallback with connection overrides in its #fragment is signed without the fragment, as Twilio does", async () => {
+    const rx = await receiver();
+    try {
+      const msg = await client.messages.create({ to: "+15550104401", from: BUSINESS, body: "Hello", statusCallback: `${rx.url}/cb2?a=1#rc=2&rp=all` });
+      const hit = await waitFor(() => aboutMessage(rx, msg.sid, "/cb2?a=1").find((h) => statusOf(h.body) === "delivered"), 5000);
+      // the app never sees the fragment, so it validates with the URL it was called at
+      expect(twilio.validateRequest(srv.sandbox.secretKey, String(hit.headers["x-twilio-signature"]), `${rx.url}/cb2?a=1`, fields(hit.body))).toBe(true);
+      expect(twilio.validateRequest(srv.sandbox.secretKey, String(hit.headers["x-twilio-signature"]), `${rx.url}/cb2?a=1#rc=2&rp=all`, fields(hit.body))).toBe(false);
+    } finally {
+      await rx.close();
+    }
+  });
+
   it("each step is posted, form-encoded and signed, to the StatusCallback AND the sandbox's address", async () => {
     const rx = await receiver();
     srv.core.store.setWebhookTarget(srv.sandbox.id, "twilio", `${rx.url}/hook`);
@@ -379,7 +404,7 @@ describe("the customer's phone", () => {
   it("every STOP word opts out; the dashboard can set and clear it too", async () => {
     const number = "+15550107001";
     const id = phoneAt(number)?.id ?? srv.core.withLk(srv.sandbox.id, "twilio", (lk) => panel().add(lk, { name: "Pat", number: "(555) 010-7001" })).id;
-    for (const word of ["STOP", "STOPALL", "UNSUBSCRIBE", "CANCEL", "END", "QUIT"]) {
+    for (const word of ["STOP", "STOPALL", "UNSUBSCRIBE", "CANCEL", "END", "QUIT", "REVOKE", "OPTOUT"]) {
       setPhone(id, { optedOut: false });
       await reply(id, { text: `  ${word}  ` });
       expect(phoneAt(number).optedOut, word).toBe(true);
@@ -509,18 +534,26 @@ describe("the life of a text, in detail", () => {
     }
   });
 
-  it("an inbound STOP or START carries OptOutType; an ordinary YES does not", async () => {
+  it("an inbound STOP or START carries OptOutType when a Messaging Service is in use; an ordinary YES does not", async () => {
     const rx = await receiver();
     srv.core.store.setWebhookTarget(srv.sandbox.id, "twilio", `${rx.url}/opt`);
     try {
       const id = srv.core.withLk(srv.sandbox.id, "twilio", (lk) => panel().add(lk, { number: "+15550107100" })).id;
       const seen = async (text: string) => {
+        rx.hits.length = 0;
         await reply(id, { text });
         return fields((await waitFor(() => rx.hits.filter((h) => fields(h.body).Body === text).at(-1), 3000)).body);
       };
-      expect((await seen("YES")).OptOutType).toBeUndefined(); // not opted out, so nothing to opt back in to
+      // a plain number: OptOutType is an Advanced Opt-Out field, which only a Messaging Service has
+      expect((await seen("STOP")).OptOutType).toBeUndefined();
+      expect(phoneAt("+15550107100").optedOut).toBe(true);
+      expect((await seen("START")).OptOutType).toBeUndefined();
+      // the same person, texted through a Messaging Service
+      await client.messages.create({ to: "+15550107100", messagingServiceSid: `MG${"cd".repeat(16)}`, body: "Reply STOP to opt out." });
+      const yes = await seen("YES");
+      expect(yes.MessagingServiceSid).toBe(`MG${"cd".repeat(16)}`);
+      expect(yes.OptOutType).toBeUndefined(); // not opted out, so nothing to opt back in to
       expect((await seen("STOP")).OptOutType).toBe("STOP");
-      rx.hits.length = 0;
       expect((await seen("START")).OptOutType).toBe("START");
     } finally {
       srv.core.store.setWebhookTarget(srv.sandbox.id, "twilio", null);
@@ -630,6 +663,39 @@ describe("account, phone numbers, calls", () => {
     const missing: any = await raw(`/2010-04-01/Accounts/${acct}/Calls.json`, { method: "POST", body: new URLSearchParams({ To: DANA, From: BUSINESS }), headers: { "content-type": "application/x-www-form-urlencoded" } }).then((r) => r.json());
     expect(missing.code).toBe(21205);
   });
+
+  it("Twilio's magic test numbers answer for calls and for buying a number, as with test credentials", async () => {
+    const url = "https://example.com/voice.xml";
+    // calls: +15005550006 is a valid caller for any account; the To numbers each have their own error
+    expect((await client.calls.create({ to: DANA, from: "+15005550006", url })).status).toBe("queued");
+    const calls: Array<[{ to: string; from: string }, number]> = [
+      [{ to: DANA, from: "+15005550001" }, 21212],
+      [{ to: "+15005550001", from: BUSINESS }, 21217],
+      [{ to: "+15005550002", from: BUSINESS }, 21214],
+      [{ to: "+15005550003", from: BUSINESS }, 21215],
+      [{ to: "+15005550004", from: BUSINESS }, 21216],
+    ];
+    for (const [c, code] of calls) {
+      const err: any = await client.calls.create({ ...c, url }).catch((e) => e);
+      expect(err.status, JSON.stringify(c)).toBe(400);
+      expect(err.code, JSON.stringify(c)).toBe(code);
+    }
+    // buying: +15005550006 is always available (and nothing is kept), +15005550000 never is, 533 has no numbers
+    const first = await client.incomingPhoneNumbers.create({ phoneNumber: "+15005550006" });
+    expect(first.phoneNumber).toBe("+15005550006");
+    expect((await client.incomingPhoneNumbers.create({ phoneNumber: "+15005550006" })).phoneNumber).toBe("+15005550006");
+    expect((await client.incomingPhoneNumbers.list()).map((n) => n.phoneNumber)).not.toContain("+15005550006");
+    const buys: Array<[{ phoneNumber?: string; areaCode?: string }, number]> = [
+      [{ phoneNumber: "+15005550000" }, 21422],
+      [{ phoneNumber: "+15005550001" }, 21421],
+      [{ areaCode: "533" }, 21452],
+    ];
+    for (const [b, code] of buys) {
+      const err: any = await client.incomingPhoneNumbers.create(b as any).catch((e) => e);
+      expect(err.status, JSON.stringify(b)).toBe(400);
+      expect(err.code, JSON.stringify(b)).toBe(code);
+    }
+  });
 });
 
 describe("Verify and Lookups", () => {
@@ -661,6 +727,18 @@ describe("Verify and Lookups", () => {
     const again: any = await client.verify.v2.services(service.sid).verificationChecks.create({ to: "+15550104477", code: "123456" }).catch((e) => e);
     expect(again.status).toBe(404);
     expect(again.code).toBe(20404);
+    // ...and Twilio deletes it once approved: fetching or changing it is 404 / 20404 too
+    const gone: any = await client.verify.v2.services(service.sid).verifications(v.sid).fetch().catch((e) => e);
+    expect(gone.status).toBe(404);
+    expect(gone.code).toBe(20404);
+    const noChange: any = await client.verify.v2.services(service.sid).verifications(v.sid).update({ status: "canceled" }).catch((e) => e);
+    expect(noChange.status).toBe(404);
+    // one that is still waiting can be fetched, and canceled once; after that it is gone as well
+    const waiting = await client.verify.v2.services(service.sid).verifications.create({ to: "+15550104476", channel: "sms" });
+    expect((await client.verify.v2.services(service.sid).verifications(waiting.sid).fetch()).status).toBe("pending");
+    expect((await client.verify.v2.services(service.sid).verifications(waiting.sid).update({ status: "canceled" })).status).toBe("canceled");
+    const canceled: any = await client.verify.v2.services(service.sid).verifications(waiting.sid).fetch().catch((e) => e);
+    expect(canceled.code).toBe(20404);
     expect(rows().find((r) => r.sentence === "Sent a verification code to (555) 010-4477")!.title).toBe("Send code to (555) 010-4477");
     expect(rows().find((r) => r.sentence === "Checked the code from (555) 010-4477: it was right")).toBeTruthy();
     expect(rows().find((r) => r.sentence === "Checked the code from (555) 010-4477: it was wrong")).toBeTruthy();

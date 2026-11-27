@@ -169,12 +169,22 @@ const ISSUES: Record<string, [string, string]> = {
   REFUND_FAILED_INSUFFICIENT_FUNDS: ["UNPROCESSABLE_ENTITY", "The refund failed because the merchant's account has insufficient funds."],
   REFUND_TIME_LIMIT_EXCEEDED: ["UNPROCESSABLE_ENTITY", "Time limit to refund this transaction has been exceeded."],
   REFUND_NOT_ALLOWED: ["UNPROCESSABLE_ENTITY", "The refund is not allowed for this transaction."],
+  // Not in PayPal's Payments v2 error list (the nearest there is REFUND_NOT_ALLOWED, "Capture cannot be refunded.").
+  // Which one PayPal answers for a capture that is not completed is unconfirmed, so this one is left as it was.
   CAPTURE_NOT_COMPLETED: ["UNPROCESSABLE_ENTITY", "Only a completed capture can be refunded."],
   AUTH_CAPTURE_CURRENCY_MISMATCH: ["UNPROCESSABLE_ENTITY", "Currency of capture must be the same as currency of authorization."],
-  PREVIOUSLY_CAPTURED: ["UNPROCESSABLE_ENTITY", "Authorization has already been captured."],
+  // The authorization errors below are worded as in the Payments v2 reference's error list and 422 samples.
+  AUTHORIZATION_ALREADY_CAPTURED: ["UNPROCESSABLE_ENTITY", "Authorization has already been captured."],
+  AUTHORIZATION_EXPIRED: ["UNPROCESSABLE_ENTITY", "An expired authorization cannot be captured."],
+  MAX_CAPTURE_AMOUNT_EXCEEDED: ["UNPROCESSABLE_ENTITY", "Capture amount specified exceeded allowable limit. You can only capture up to the original authorization amount."],
+  PREVIOUSLY_CAPTURED: ["UNPROCESSABLE_ENTITY", "Authorization has been previously captured and hence cannot be voided."],
   PREVIOUSLY_VOIDED: ["UNPROCESSABLE_ENTITY", "Authorization has been previously voided and hence cannot be voided again."],
+  CANNOT_BE_VOIDED: ["UNPROCESSABLE_ENTITY", "A reauthorization cannot be voided. Please void the original parent authorization."],
   AUTHORIZATION_VOIDED: ["UNPROCESSABLE_ENTITY", "A voided authorization cannot be captured or reauthorized."],
-  AUTHORIZATION_AMOUNT_EXCEEDED: ["UNPROCESSABLE_ENTITY", "The capture amount exceeds the amount that is still authorized."],
+  AUTHORIZATION_AMOUNT_EXCEEDED: ["UNPROCESSABLE_ENTITY", "Authorization amount specified exceeded allowable limit. Specify a different amount and try the request again. Alternately, contact Customer Support to increase your limits. Local regulations (e.g. in PSD2 countries) prohibit overages above the amount authorized by the payer."],
+  AUTH_CURRENCY_MISMATCH: ["UNPROCESSABLE_ENTITY", "The currency specified during reauthorization should be the same as the currency specified in the original authorization. Please check the currency of the authorization for which you are trying to reauthorize and try again."],
+  REAUTHORIZATION_TOO_SOON: ["UNPROCESSABLE_ENTITY", "Re-authorization is not allowed within the three-day honor period."],
+  REAUTHORIZATION_NOT_SUPPORTED: ["UNPROCESSABLE_ENTITY", "A reauthorize cannot be attempted on an authorization_id that is the result of a prior reauthorization or on an authorization made on an Order saved using the `v2/orders/id/save` API."],
   FIELD_NOT_PATCHABLE: ["INVALID_REQUEST", "Field cannot be patched."],
   PATCH_VALUE_REQUIRED: ["UNPROCESSABLE_ENTITY", "Please specify a 'value' to for the field that is being patched."],
   PATCH_PATH_REQUIRED: ["UNPROCESSABLE_ENTITY", "Please specify a 'path' for the field for which the operation needs to be performed."],
@@ -208,13 +218,16 @@ export const errorResponse = (e: PpError) => json(e.body, e.status);
 
 /** The error the pipeline sends for a refused key, an app that is off, and Break things' Errors mode. */
 export function pipelineError(status: number, message: string, path: string): Response {
+  // These answers never reach the app's own routes, so the debug id header every PayPal answer has is put on here.
+  const debugId = hex(13);
+  const headers = { "paypal-debug-id": debugId };
   if (path.endsWith("/v1/oauth2/token")) {
-    if (status === 401 || status === 403) return json({ error: "invalid_client", error_description: "Client Authentication failed" }, 401);
-    return json({ error: status >= 500 ? "server_error" : "invalid_request", error_description: message }, status);
+    if (status === 401 || status === 403) return json({ error: "invalid_client", error_description: "Client Authentication failed" }, 401, headers);
+    return json({ error: status >= 500 ? "server_error" : "invalid_request", error_description: message }, status, headers);
   }
   const name = status === 401 ? "AUTHENTICATION_FAILURE" : status === 403 ? "NOT_AUTHORIZED" : status === 404 ? "RESOURCE_NOT_FOUND" : status === 429 ? "RATE_LIMIT_REACHED" : status === 503 ? "SERVICE_UNAVAILABLE" : status >= 500 ? "INTERNAL_SERVER_ERROR" : "INVALID_REQUEST";
   void message; // PayPal's own wording is kept; Lookalyke's hint goes in Activity
-  return json(compact({ name, message: MESSAGES[name], debug_id: hex(13), links: [infoLink()] }), status);
+  return json(compact({ name, message: MESSAGES[name], debug_id: debugId, links: [infoLink()] }), status, headers);
 }
 
 /**
@@ -267,11 +280,19 @@ export function needString(body: J, field: string, path = `/${field}`): string {
   return v;
 }
 
-/** Idempotency, PayPal-style: the same `PayPal-Request-Id` on the same call gives back the first answer. */
-export function idemGet(state: { idem: Record<string, { status: number; body: unknown }> }, scope: string, id: string | undefined): { status: number; body: unknown } | null {
+/**
+ * Idempotency, PayPal-style: the same `PayPal-Request-Id` on the same call does not run it again. `ref` is the id of
+ * what the call made, so a repeat can show it as it is now (PayPal answers with the current state, not the first body).
+ */
+export interface IdemEntry {
+  status: number;
+  body: unknown;
+  ref?: string;
+}
+export function idemGet(state: { idem: Record<string, IdemEntry> }, scope: string, id: string | undefined): IdemEntry | null {
   return id ? (state.idem[`${scope}:${id}`] ?? null) : null;
 }
-export function idemSet(state: { idem: Record<string, { status: number; body: unknown }> }, scope: string, id: string | undefined, entry: { status: number; body: unknown }) {
+export function idemSet(state: { idem: Record<string, IdemEntry> }, scope: string, id: string | undefined, entry: IdemEntry) {
   if (!id) return;
   state.idem[`${scope}:${id}`] = entry;
   const keys = Object.keys(state.idem);

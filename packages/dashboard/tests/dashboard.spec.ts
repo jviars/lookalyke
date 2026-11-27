@@ -295,7 +295,7 @@ test.describe("Apps", () => {
     await page.getByRole("button", { name: /^Payments 3$/ }).click();
     await expect(page.getByRole("heading", { name: /All apps 3/ })).toBeVisible();
     await expect(page.getByText("Popular for testing")).toHaveCount(0);
-    await page.getByRole("button", { name: /^All 21$/ }).click();
+    await page.getByRole("button", { name: /^All 27$/ }).click();
     await page.getByLabel("Find an app").fill("mailgun");
     await expect(page.getByRole("heading", { name: /All apps 1/ })).toBeVisible();
     await expect(page.getByRole("switch", { name: "Mailgun on or off" })).toBeVisible();
@@ -403,6 +403,8 @@ test.describe("Break things", () => {
   test("Save what's there now as starting data adds it to the list", async ({ page }) => {
     const box = await live.newBox({ seed: "busy-spring-week" });
     await live.go(page, "/break", { box });
+    // The list of starting data arrives after the page loads; count() does not wait for it.
+    await expect(page.locator(".seed:not(.seed--foot)").first()).toBeVisible();
     const before = await page.locator(".seed:not(.seed--foot)").count();
     await page.getByRole("button", { name: /Save what.s there now as starting data/ }).click();
     await expect(page.getByText(/Saved as “My data \d+”/)).toBeVisible();

@@ -9,14 +9,20 @@ import { fileNameFor, mimeOf, parseFileName, renderImage, type ImageSpec } from 
 
 export type Family = "text-to-image" | "image-to-image" | "segment" | "single-image" | "generic";
 
-/** How the model's answer is laid out, as fal's own schemas have it (the client's endpoint types list them). */
+/**
+ * How the model's answer is laid out, as fal's own schemas have it. Each model publishes one at
+ * https://fal.ai/api/openapi/queue/openapi.json?endpoint_id=<id>; the table below was checked against them on 2026-11-27.
+ */
 export type Shape =
   | "uso" // { images, timings, seed, has_nsfw_concepts, prompt }   FLUX, fast-sdxl
-  | "images-seed" // { images, seed }                               Ideogram, Imagen, Recraft
+  | "images-seed" // { images, seed }                               Ideogram
+  | "images" // { images }                                          Recraft
   | "nano" // { description, images }                                Nano Banana
   | "upscale" // { image, seed, timings }                            Clarity upscaler
   | "image" // { image }                                            SAM 2, Bria background removal
-  | "sam3"; // { image, masks, scores, boxes, metadata }            SAM 3
+  | "sam3"; // { image, masks, metadata, scores, boxes }            SAM 3
+
+export type OutputFormat = "jpeg" | "png" | "webp";
 
 export interface ModelInfo {
   id: string;
@@ -31,16 +37,24 @@ export interface ModelInfo {
   required: string[];
   /** The picture size when the input names none. */
   size: [number, number];
+  /** The most `num_images` may ask for; 0 for a model whose input has no `num_images` (it makes one picture). */
   maxImages: number;
   /** About how long the real model takes for one picture, in seconds. */
   seconds: number;
   /** The picture format when the input names none. */
   format: "jpeg" | "png";
-  group: { key: string; label: string };
+  /** What `output_format` may be (jpeg or png when not given here). */
+  formats?: OutputFormat[];
+  /** The group fal's model list files it under; some models have none. */
+  group?: { key: string; label: string };
   shape: Shape;
 }
 
-const t2i = (id: string, name: string, price: number, unit: ModelInfo["unit"], seconds: number, group: ModelInfo["group"], description: string, o: Partial<ModelInfo> = {}): ModelInfo => ({
+const WITH_WEBP: OutputFormat[] = ["jpeg", "png", "webp"];
+/** SAM 3's `max_masks` is 1 to 32 (3 when not given). */
+export const SAM3_MAX_MASKS = 32;
+
+const t2i = (id: string, name: string, price: number, unit: ModelInfo["unit"], seconds: number, group: ModelInfo["group"] | undefined, description: string, o: Partial<ModelInfo> = {}): ModelInfo => ({
   id,
   name,
   category: "text-to-image",
@@ -53,35 +67,42 @@ const t2i = (id: string, name: string, price: number, unit: ModelInfo["unit"], s
   maxImages: 4,
   seconds,
   format: "jpeg",
-  group,
+  ...(group ? { group } : {}),
   shape: "uso",
   ...o,
 });
 
+/**
+ * Names, groups and categories are what GET api.fal.ai/v1/models answers for each id; prices are each model page's
+ * (flux/dev $0.025 per megapixel, Nano Banana $0.0398 per image, SAM 3 $0.005 per request, ...). fal bills Stable
+ * Diffusion XL and SAM 2 per compute second at a rate its pages round to $0, so the two figures here are stand-ins.
+ */
 export const MODELS: ModelInfo[] = [
   t2i("fal-ai/flux/dev", "FLUX.1 [dev]", 0.025, "megapixels", 1.8, { key: "flux-1", label: "Text to Image [dev]" }, "FLUX.1 [dev] is a 12 billion parameter flow transformer that generates high-quality images from text."),
   t2i("fal-ai/flux/schnell", "FLUX.1 [schnell]", 0.003, "megapixels", 0.5, { key: "flux-1", label: "Text to Image [schnell]" }, "FLUX.1 [schnell] is a fast 12 billion parameter flow transformer that generates images from text in 1 to 4 steps."),
-  t2i("fal-ai/flux-pro/v1.1", "FLUX1.1 [pro]", 0.04, "megapixels", 3, { key: "flux-pro", label: "Text to Image [pro 1.1]" }, "FLUX1.1 [pro] is an enhanced version of FLUX.1 [pro] with improved image generation."),
-  t2i("fal-ai/flux-pro/v1.1-ultra", "FLUX1.1 [pro] ultra", 0.06, "images", 5, { key: "flux-pro", label: "Text to Image [pro 1.1 ultra]" }, "FLUX1.1 [pro] ultra generates images at up to 2K resolution, with an aspect ratio of your choice.", { size: [1024, 576], maxImages: 4 }),
-  t2i("fal-ai/flux-lora", "FLUX.1 [dev] with LoRAs", 0.035, "megapixels", 2.5, { key: "flux-1", label: "Text to Image [dev] with LoRAs" }, "Super fast endpoint for the FLUX.1 [dev] model with LoRA support."),
-  t2i("fal-ai/fast-sdxl", "Fast SDXL", 0.0025, "megapixels", 1.2, { key: "sdxl", label: "Fast SDXL" }, "Run SDXL at the speed of light."),
-  t2i("fal-ai/recraft-v3", "Recraft V3", 0.04, "images", 6, { key: "recraft", label: "Recraft V3" }, "Recraft V3 creates images, documents and brand-style art.", { size: [1024, 1024], maxImages: 1, shape: "images-seed" }),
-  t2i("fal-ai/ideogram/v3", "Ideogram V3", 0.06, "images", 6, { key: "ideogram", label: "Ideogram V3" }, "Generate high-quality images, posters, and logos with Ideogram V3.", { size: [1024, 1024], shape: "images-seed" }),
-  t2i("fal-ai/imagen4/preview", "Imagen 4", 0.05, "images", 8, { key: "imagen4", label: "Imagen 4" }, "Google's highest quality text-to-image model.", { size: [1024, 1024], format: "png", shape: "images-seed" }),
-  t2i("fal-ai/nano-banana", "Nano Banana", 0.039, "images", 4, { key: "nano-banana", label: "Text to Image" }, "Google's state-of-the-art image generation and editing model.", { size: [1024, 1024], format: "png", shape: "nano" }),
+  t2i("fal-ai/flux-pro/v1.1", "FLUX1.1 [pro]", 0.04, "megapixels", 3, { key: "flux-pro", label: "FLUX 1.1 [pro]" }, "FLUX1.1 [pro] is an enhanced version of FLUX.1 [pro] with improved image generation."),
+  t2i("fal-ai/flux-pro/v1.1-ultra", "FLUX1.1 [pro] ultra", 0.06, "images", 5, { key: "flux-pro", label: "FLUX 1.1 [pro] (ultra)" }, "FLUX1.1 [pro] ultra generates images at up to 2K resolution, with an aspect ratio of your choice.", { size: [1024, 576], maxImages: 4 }),
+  t2i("fal-ai/flux-lora", "FLUX.1 [dev] with LoRAs", 0.035, "megapixels", 2.5, { key: "flux-lora", label: "Text to Image" }, "Super fast endpoint for the FLUX.1 [dev] model with LoRA support."),
+  // Stable Diffusion XL: up to 8 pictures, square_hd when no size is given.
+  t2i("fal-ai/fast-sdxl", "Stable Diffusion XL", 0.0025, "megapixels", 1.2, { key: "stable-diffusion-xl", label: "Text to Image" }, "Run SDXL at the speed of light.", { size: [1024, 1024], maxImages: 8 }),
+  // Recraft V3 has no num_images and answers { images } alone.
+  t2i("fal-ai/recraft-v3", "Recraft V3", 0.04, "images", 6, undefined, "Recraft V3 creates images, documents and brand-style art.", { size: [1024, 1024], maxImages: 0, shape: "images" }),
+  t2i("fal-ai/ideogram/v3", "Ideogram Text to Image", 0.06, "images", 6, { key: "ideogram-v3", label: "Text to Image" }, "Generate high-quality images, posters, and logos with Ideogram V3.", { size: [1024, 1024], maxImages: 8, shape: "images-seed" }),
+  t2i("fal-ai/nano-banana", "Nano Banana", 0.0398, "images", 4, { key: "nano-banana", label: "Text to Image" }, "Google's famous original image generation and editing model.", { size: [1024, 1024], format: "png", formats: WITH_WEBP, shape: "nano" }),
   {
     id: "fal-ai/nano-banana/edit",
-    name: "Nano Banana Edit",
+    name: "Nano Banana",
     category: "image-to-image",
-    description: "Google's state-of-the-art image editing model.",
+    description: "Google's famous original image generation and editing model.",
     family: "image-to-image",
-    price: 0.039,
+    price: 0.0398,
     unit: "images",
     required: ["prompt", "image_urls"],
     size: [1024, 1024],
     maxImages: 4,
     seconds: 5,
     format: "png",
+    formats: WITH_WEBP,
     group: { key: "nano-banana", label: "Image Editing" },
     shape: "nano",
   },
@@ -98,7 +119,7 @@ export const MODELS: ModelInfo[] = [
     maxImages: 4,
     seconds: 4,
     format: "jpeg",
-    group: { key: "flux-kontext", label: "Image Editing [pro]" },
+    group: { key: "flux-pro-kontext", label: "Kontext [pro] -- Editing" },
     shape: "uso",
   },
   {
@@ -114,28 +135,30 @@ export const MODELS: ModelInfo[] = [
     maxImages: 1,
     seconds: 1.1,
     format: "png",
-    group: { key: "sam2", label: "Image Segmentation" },
+    formats: WITH_WEBP,
+    group: { key: "sam2", label: "Image to Image" },
     shape: "image",
   },
   {
     id: "fal-ai/sam-3/image",
-    name: "SAM 3",
+    name: "Segment Anything Model 3",
     category: "image-to-image",
     description: "SAM 3 segments a photo: it finds and outlines every object a text prompt describes.",
     family: "segment",
     price: 0.005,
-    unit: "images",
+    unit: "requests",
     required: ["image_url"],
     size: [1024, 768],
     maxImages: 1,
     seconds: 1.4,
     format: "png",
-    group: { key: "sam3", label: "Image Segmentation" },
+    formats: WITH_WEBP,
+    group: { key: "sam3", label: "Image to Image" },
     shape: "sam3",
   },
   {
     id: "fal-ai/bria/background/remove",
-    name: "Bria Background Remove",
+    name: "Bria RMBG 2.0",
     category: "image-to-image",
     description: "Remove the background of a picture.",
     family: "single-image",
@@ -146,7 +169,7 @@ export const MODELS: ModelInfo[] = [
     maxImages: 1,
     seconds: 1,
     format: "png",
-    group: { key: "bria", label: "Background Removal" },
+    group: { key: "bria", label: "Remove Background" },
     shape: "image",
   },
   {
@@ -162,7 +185,6 @@ export const MODELS: ModelInfo[] = [
     maxImages: 1,
     seconds: 8,
     format: "png",
-    group: { key: "clarity", label: "Upscaling" },
     shape: "upscale",
   },
 ];
@@ -235,7 +257,8 @@ export function checkInput(info: ModelInfo | null, family: Family, input: unknow
   if (b.image_urls !== undefined && Array.isArray(b.image_urls) && !b.image_urls.length) errors.push({ loc: ["body", "image_urls"], msg: "List should have at least 1 item after validation, not 0", type: "too_short", ctx: { field_type: "List", min_length: 1, actual_length: 0 } });
   if (family === "text-to-image" || family === "image-to-image") {
     const max = info?.maxImages ?? 4;
-    if (b.num_images !== undefined) {
+    // A model whose input has no num_images (max 0) doesn't look at it.
+    if (max > 0 && b.num_images !== undefined) {
       if (!isInt(b.num_images)) errors.push({ loc: ["body", "num_images"], msg: "Input should be a valid integer", type: "int_type" });
       else if (b.num_images < 1) errors.push({ loc: ["body", "num_images"], msg: "Input should be greater than or equal to 1", type: "greater_than_equal", ctx: { ge: 1 } });
       else if (b.num_images > max) errors.push({ loc: ["body", "num_images"], msg: `Input should be less than or equal to ${max}`, type: "less_than_equal", ctx: { le: max } });
@@ -247,12 +270,27 @@ export function checkInput(info: ModelInfo | null, family: Family, input: unknow
       } else if (typeof size === "object" && !Array.isArray(size)) {
         const { width, height } = size as Record<string, unknown>;
         for (const [k, v] of [["width", width], ["height", height]] as const) {
+          // fal's ImageSize: width and height are integers above 0 and at most 14142.
           if (!isInt(v)) errors.push({ loc: ["body", "image_size", k], msg: v === undefined ? "Field required" : "Input should be a valid integer", type: v === undefined ? "missing" : "int_type" });
-          else if (v < 64 || v > 14142) errors.push({ loc: ["body", "image_size", k], msg: v < 64 ? "Input should be greater than or equal to 64" : "Input should be less than or equal to 14142", type: v < 64 ? "greater_than_equal" : "less_than_equal" });
+          else if (v <= 0) errors.push({ loc: ["body", "image_size", k], msg: "Input should be greater than 0", type: "greater_than", ctx: { gt: 0 } });
+          else if (v > 14142) errors.push({ loc: ["body", "image_size", k], msg: "Input should be less than or equal to 14142", type: "less_than_equal", ctx: { le: 14142 } });
         }
       } else errors.push({ loc: ["body", "image_size"], msg: "Input should be a valid string or an object with width and height", type: "model_attributes_type" });
     }
-    if (b.output_format !== undefined && b.output_format !== "jpeg" && b.output_format !== "png") errors.push({ loc: ["body", "output_format"], msg: "Input should be 'jpeg' or 'png'", type: "enum" });
+  }
+  if (family !== "single-image") {
+    // Nano Banana and Segment Anything take webp as well; the FLUX models take jpeg or png.
+    const formats: OutputFormat[] = info?.formats ?? (family === "segment" ? WITH_WEBP : ["jpeg", "png"]);
+    if (b.output_format !== undefined && !formats.includes(b.output_format as OutputFormat)) {
+      const quoted = formats.map((f) => `'${f}'`);
+      errors.push({ loc: ["body", "output_format"], msg: `Input should be ${quoted.slice(0, -1).join(", ")} or ${quoted.at(-1)}`, type: "enum", ctx: { expected: `${quoted.slice(0, -1).join(", ")} or ${quoted.at(-1)}` } });
+    }
+  }
+  if (family === "segment" && (info?.shape ?? "sam3") === "sam3" && b.max_masks !== undefined) {
+    // fal's schema for SAM 3: max_masks is an integer from 1 to 32.
+    if (!isInt(b.max_masks)) errors.push({ loc: ["body", "max_masks"], msg: "Input should be a valid integer", type: "int_type" });
+    else if (b.max_masks < 1) errors.push({ loc: ["body", "max_masks"], msg: "Input should be greater than or equal to 1", type: "greater_than_equal", ctx: { ge: 1 } });
+    else if (b.max_masks > SAM3_MAX_MASKS) errors.push({ loc: ["body", "max_masks"], msg: `Input should be less than or equal to ${SAM3_MAX_MASKS}`, type: "less_than_equal", ctx: { le: SAM3_MAX_MASKS } });
   }
   if (b.seed !== undefined && b.seed !== null && !isInt(b.seed)) errors.push({ loc: ["body", "seed"], msg: "Input should be a valid integer", type: "int_type" });
   return errors;
@@ -307,7 +345,7 @@ export function runModel(lk: Lk<any>, endpoint: string, input: Record<string, un
   const { info, family } = modelFor(endpoint);
   const seed = isInt(input.seed) ? input.seed : hash32(`${endpoint}\n${JSON.stringify(input)}`);
   const prompt = typeof input.prompt === "string" ? scrub(lk, input.prompt) : undefined;
-  const n = family === "text-to-image" || family === "image-to-image" ? (isInt(input.num_images) ? input.num_images : 1) : 1;
+  const n = (family === "text-to-image" || family === "image-to-image") && (info?.maxImages ?? 4) > 0 && isInt(input.num_images) ? input.num_images : 1;
   const jitter = 0.8 + ((seed >>> 0) % 40) / 100;
   const seconds = Math.round((info?.seconds ?? 1) * jitter * Math.max(1, n) * 1000) / 1000;
   const timings = { inference: seconds };
@@ -317,7 +355,8 @@ export function runModel(lk: Lk<any>, endpoint: string, input: Record<string, un
   }
 
   const [w, h] = sizeFor(info, family, input);
-  const format = input.output_format === "png" || input.output_format === "jpeg" ? input.output_format : (info?.format ?? "jpeg");
+  // webp is accepted where fal accepts it, but Lookalyke draws no WebP: such a picture is answered as a PNG.
+  const format = input.output_format === "webp" ? "png" : input.output_format === "png" || input.output_format === "jpeg" ? input.output_format : (info?.format ?? "jpeg");
   const ext: ImageSpec["ext"] = format === "png" ? "png" : "jpg";
   const shape: Shape = info?.shape ?? (family === "segment" ? "sam3" : "uso");
   /** A file the way fal lists one: address, type, name, size and (for pictures) width and height. */
@@ -337,22 +376,22 @@ export function runModel(lk: Lk<any>, endpoint: string, input: Record<string, un
       return done({ images: many.map(plain), timings, seed, has_nsfw_concepts: many.map(() => false), prompt: prompt ?? "" }, pics);
     case "images-seed":
       return done({ images: many, seed }, pics);
+    case "images":
+      return done({ images: many }, pics);
     case "nano":
       return done({ description: "", images: many }, pics);
     case "upscale":
       return done({ image: file("g", 0), seed, timings }, [picture]);
-    case "image": {
-      // Segment Anything 2 answers its mask as `image`; `images` is there too for code that expects a list of pictures.
-      const f = file(family === "segment" ? "m" : "g", 0);
-      return done(family === "segment" ? { image: f, images: [f] } : { image: f }, [picture]);
-    }
+    case "image":
+      // Segment Anything 2 answers its mask as { image }, and nothing else.
+      return done({ image: file(family === "segment" ? "m" : "g", 0) }, [picture]);
     case "sam3": {
-      // shortcut: fal's documented max_masks ceiling isn't recorded here, so up to 40 (what Crewtavo asks for); use fal's figure once known.
-      const count = input.return_multiple_masks === true ? Math.max(1, Math.min(40, isInt(input.max_masks) ? input.max_masks : 3)) : 1;
+      // As many masks as max_masks asks for (1 to 32, checked in checkInput; 3 when not given), or one.
+      const count = input.return_multiple_masks === true ? (isInt(input.max_masks) ? input.max_masks : 3) : 1;
       const masks = Array.from({ length: count }, (_, i) => file("m", i));
-      const scores = masks.map((_, i) => Math.round((0.97 - i * 0.06) * 1000) / 1000);
-      const boxes = masks.map((_, i) => [0.5 - i * 0.05, 0.5, 0.3, 0.25]);
-      const out: Record<string, unknown> = { image: masks[0], masks, images: [masks[0]], metadata: masks.map((_, i) => ({ index: i, score: scores[i], box: boxes[i] })) };
+      const scores = masks.map((_, i) => Math.max(0.05, Math.round((0.97 - i * 0.03) * 1000) / 1000));
+      const boxes = masks.map((_, i) => [Math.round((0.5 - (i % 8) * 0.05) * 1000) / 1000, 0.5, 0.3, 0.25]);
+      const out: Record<string, unknown> = { image: masks[0], masks, metadata: masks.map((_, i) => ({ index: i, score: scores[i], box: boxes[i] })) };
       if (input.include_scores === true) out.scores = scores;
       if (input.include_boxes === true) out.boxes = boxes;
       return done(out, [picture]);

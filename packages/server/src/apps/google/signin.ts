@@ -120,7 +120,7 @@ function idTokenFor(lk: Lk<any>, user: GoogleUser, clientId: string, scope: stri
   }
   claims.at_hash = b64url(crypto.createHash("sha256").update(accessToken).digest().subarray(0, 16));
   if (nonce) claims.nonce = nonce;
-  if (scope.includes(`${G}userinfo.profile`)) Object.assign(claims, { name: user.name, picture: photoUrl(lk, user), given_name: user.given_name, family_name: user.family_name, locale: "en" });
+  if (scope.includes(`${G}userinfo.profile`)) Object.assign(claims, { name: user.name, picture: photoUrl(lk, user), given_name: user.given_name, family_name: user.family_name });
   claims.iat = now;
   claims.exp = now + 3600;
   return signJwt(st(lk), claims);
@@ -296,16 +296,18 @@ function userinfoBody(lk: Lk<any>, user: GoogleUser, scope: string[] | null, ver
   const all = scope === null;
   const email = all || scope.includes(`${G}userinfo.email`);
   const profile = all || scope.includes(`${G}userinfo.profile`);
-  const out: Record<string, unknown> = { sub: user.sub };
-  if (version === "v1" || version === "v2") out.id = user.sub;
-  if (profile) Object.assign(out, { name: user.name, given_name: user.given_name, family_name: user.family_name, picture: photoUrl(lk, user), locale: "en" });
+  // Two shapes. The OAuth2 API (googleapis.com/oauth2/v1 and v2, its discovery document's Userinfo) names the
+  // account `id` and says `verified_email`; the OpenID Connect endpoint (openidconnect.googleapis.com/v1/userinfo,
+  // and /oauth2/v3/userinfo) answers the standard claims `sub` and `email_verified`. Neither sends `locale` any
+  // more: Google's own discovery document no longer lists it under claims_supported.
+  const legacy = version === "v1" || version === "v2";
+  const out: Record<string, unknown> = legacy ? { id: user.sub } : { sub: user.sub };
+  if (profile) Object.assign(out, { name: user.name, given_name: user.given_name, family_name: user.family_name, picture: photoUrl(lk, user) });
   if (email) {
     out.email = user.email;
-    out.email_verified = true;
-    if (version === "v1" || version === "v2") out.verified_email = true;
+    out[legacy ? "verified_email" : "email_verified"] = true;
     if (user.hd) out.hd = user.hd;
   }
-  if (version === "v1") delete out.sub;
   return out;
 }
 
@@ -325,7 +327,7 @@ export function signinRoutes(app: FakeApp) {
     const r = checked.req;
     if (r.prompt === "none") {
       lk.note({ sentence: "Told the app nobody is signed in (prompt=none)", title: "Sign-in page" });
-      return redirectTo(r.redirectUri, { error: "login_required", state: r.state });
+      return redirectTo(r.redirectUri, { error: "login_required", state: r.state, iss: ISSUER });
     }
     lk.note({ sentence: `Showed the fake Google sign-in page for ${plural(r.scope.length, "permission")}`, title: "Sign-in page" });
     return consentPage(lk, r, q);
@@ -342,7 +344,7 @@ export function signinRoutes(app: FakeApp) {
     const r = checked.req;
     if (f.decision !== undefined && f.decision !== "allow") {
       lk.note({ sentence: "Cancelled the fake Google sign-in, so the app was told access_denied", title: "Sign-in cancelled" });
-      return redirectTo(r.redirectUri, { error: "access_denied", state: r.state });
+      return redirectTo(r.redirectUri, { error: "access_denied", state: r.state, iss: ISSUER });
     }
     const email = (f.other_email ?? "").trim() || f.user || f.email || st(lk).users[0]?.email || "";
     if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
@@ -356,7 +358,8 @@ export function signinRoutes(app: FakeApp) {
     const code = `4/0A${crypto.randomBytes(45).toString("base64url")}`;
     s.oauth.codes[code] = { email: user.email, scope: r.scope, redirectUri: r.redirectUri, clientId: r.clientId, nonce: r.nonce || null, challenge: r.challenge || null, method: r.method || null, offline: r.offline, createdAt: now };
     lk.note({ sentence: `${user.email} allowed the app on the fake Google sign-in page`, title: "Allow sign-in" });
-    return redirectTo(r.redirectUri, { state: r.state, code, scope: r.scope.join(" "), authuser: "0", prompt: "consent" });
+    // `iss` names the issuer in the redirect (RFC 9207), as Google's does.
+    return redirectTo(r.redirectUri, { state: r.state, iss: ISSUER, code, scope: r.scope.join(" "), authuser: "0", prompt: "consent" });
   };
   app.post("/o/oauth2/v2/auth/decision", decide);
   app.post("/o/oauth2/v2/auth/callback", decide);
@@ -507,7 +510,6 @@ export function signinRoutes(app: FakeApp) {
     return json({
       issuer: ISSUER,
       authorization_endpoint: `${a}/o/oauth2/v2/auth`,
-      device_authorization_endpoint: `${a}/o/oauth2/device/code`,
       token_endpoint: `${a}/oauth2/token`,
       userinfo_endpoint: `${a}/v1/userinfo`,
       revocation_endpoint: `${a}/revoke`,
@@ -519,8 +521,9 @@ export function signinRoutes(app: FakeApp) {
       id_token_signing_alg_values_supported: ["RS256"],
       scopes_supported: ["openid", "email", "profile"],
       token_endpoint_auth_methods_supported: ["client_secret_post", "client_secret_basic"],
-      claims_supported: ["aud", "email", "email_verified", "exp", "family_name", "given_name", "iat", "iss", "locale", "name", "picture", "sub"],
+      claims_supported: ["aud", "email", "email_verified", "exp", "family_name", "given_name", "iat", "iss", "name", "picture", "sub"],
       code_challenge_methods_supported: ["plain", "S256"],
+      authorization_response_iss_parameter_supported: true,
     });
   });
 

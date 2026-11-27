@@ -82,7 +82,8 @@ export function registerSegments({ app, store }: EmulatorParts) {
 
 const contactRow = (ct: Contact) => ({ id: ct.uuid, email: ct.email, first_name: ct.first_name, last_name: ct.last_name, created_at: pg(ct.created_at), unsubscribed: ct.unsubscribed });
 const contactFull = (ct: Contact) => ({ object: "contact", ...contactRow(ct), properties: ct.properties ?? {} });
-const contactEvent = (ct: Contact) => ({ id: ct.uuid, audience_id: ct.segment_ids?.[0] ?? null, segment_ids: ct.segment_ids ?? [], created_at: ct.created_at, updated_at: ct.updated_at, email: ct.email, first_name: ct.first_name, last_name: ct.last_name, unsubscribed: ct.unsubscribed });
+// audience_id is optional in the webhook: a contact in no segment has none, so the field is left out.
+const contactEvent = (ct: Contact) => ({ id: ct.uuid, ...(ct.segment_ids?.[0] ? { audience_id: ct.segment_ids[0] } : {}), segment_ids: ct.segment_ids ?? [], created_at: ct.created_at, updated_at: ct.updated_at, email: ct.email, first_name: ct.first_name, last_name: ct.last_name, unsubscribed: ct.unsubscribed });
 
 function readProperties(v: unknown, base: Contact["properties"] = {}): { value: Contact["properties"] } | { problem: Problem } {
   if (v === undefined || v === null) return { value: base };

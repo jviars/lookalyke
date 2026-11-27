@@ -199,7 +199,7 @@ export function buildDemoLog(now: number, sandboxId: string, webhookSecret: stri
   request(1550, { appId: "stripe", sentence: "Started saving a card", title: "Start saving a card", method: "POST", path: "/v1/setup_intents", sent: "customer=cus_8Kd2\nusage=off_session", answered: j({ id: "seti_2Ln", object: "setup_intent", status: "requires_payment_method", customer: "cus_8Kd2" }) });
   request(1578, { appId: "stripe", sentence: "Read saved card ending 0341", title: "Read saved card ending 0341", method: "GET", path: "/v1/payment_methods/pm_0341", tookMs: 9, sent: "(no body)", answered: j({ id: "pm_0341", object: "payment_method", card: { brand: "visa", last4: "0341", exp_month: 4, exp_year: 2027 } }) });
   request(11640, { appId: "stripe", sentence: "Refunded $80.00 on invoice #1037", title: "Refund $80.00 on invoice #1037", method: "POST", path: "/v1/refunds", sent: "charge=ch_3Pa1037\namount=8000", answered: j({ id: "re_1Rf", object: "refund", amount: 8000, charge: "ch_3Pa1037", status: "succeeded" }) });
-  request(12320, { id: "evt_abc_prices", appId: "abc-supply", sentence: "Looked up prices for 3 shingle bundles", title: "Look up prices", method: "GET", path: "/api/product/v1/items/RF-30-CHAR", statusText: "200 \u00b7 3.1 s", status: 200, tone: "warn", tookMs: 3100 });
+  request(12320, { id: "evt_abc_prices", appId: "abc-supply", sentence: "Looked up prices for 3 shingle bundles", title: "Look up prices", method: "POST", path: "/api/pricing/v2/prices", statusText: "200 \u00b7 3.1 s", status: 200, tone: "warn", tookMs: 3100 });
   request(14470, { appId: "stripe", sentence: "Listed payouts", title: "List payouts", method: "GET", path: "/v1/payouts", sent: "(no body)", answered: j({ object: "list", data: [{ id: "po_1Ax", amount: 312000, status: "paid" }], has_more: false }) });
   request(14485, { appId: "stripe", sentence: "Listed balance changes", title: "List balance changes", method: "GET", path: "/v1/balance_transactions", sent: "(no body)", answered: j({ object: "list", data: [{ id: "txn_1Bc", amount: 312000, type: "payout" }], has_more: false }) });
   // The Activity "AI" filter is the chat assistants only.
@@ -281,13 +281,13 @@ export function buildDemoLog(now: number, sandboxId: string, webhookSecret: stri
   const google: Spec[] = [
     { appId: "google", part: "signin", sentence: "Signed in dana@example.com with Google", title: "Sign in", method: "POST", path: "/oauth2/v4/token" },
     { appId: "google", part: "calendar", sentence: "Added \u201cEstimate: Pine Court\u201d to the office calendar", title: "Add calendar event", method: "POST", path: "/calendar/v3/calendars/primary/events" },
-    { appId: "google", part: "gemini", tag: "other", sentence: "Gemini summarized an estimate in 1.4 s", title: "Generate content", method: "POST", path: "/v1beta/models/gemini-2.5-flash:generateContent" },
+    { appId: "google", part: "gemini", tag: "other", sentence: "Gemini summarized an estimate in 1.4 s", title: "Generate content", method: "POST", path: "/v1beta/models/gemini-3.8-flash:generateContent" },
     { appId: "google", part: "maps", sentence: "Found 14 Orchard Lane, Maple Ridge", title: "Geocode an address", method: "GET", path: "/maps/api/geocode/json" },
   ];
   gen(4, (i) => google[i] as Spec);
 
   gen(2, () => ({ appId: "cloudflare", sentence: pick(["Found zone example.com", "Listed 4 DNS records for example.com"]), title: "Cloudflare request", method: "GET", path: pick(["/client/v4/zones", "/client/v4/zones/z_51a/dns_records"]) }));
-  gen(2, () => ({ appId: "abc-supply", sentence: pick(["Looked up prices for 2 ridge cap bundles", "Checked stock for 12 squares of underlayment"]), title: "Look up prices", method: "GET", path: "/api/product/v1/items/RF-RC-GRY" }));
+  gen(2, () => ({ appId: "abc-supply", sentence: pick(["Looked up prices for 2 ridge cap bundles", "Looked up prices for 12 squares of underlayment"]), title: "Look up prices", method: "POST", path: "/api/pricing/v2/prices" }));
 
   return { requests, deliveries };
 }

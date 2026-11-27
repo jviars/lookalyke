@@ -4,8 +4,8 @@
  * `comments.limit(2).summary(true){message,from}`).
  */
 import type { Lk } from "../../define-app.js";
-import { PAGE_TASKS, type CommentRec, type ContainerRec, type IgMediaRec, type IgRec, type MetaState, type PageRec, type PhotoRec, type PostRec, type UserRec } from "./state.js";
-import { gtime, paginate, project, silhouette, unix, type FieldSpec, type Getters } from "./util.js";
+import { mintToken, PAGE_TASKS, type CommentRec, type ContainerRec, type IgMediaRec, type IgRec, type MetaState, type PageRec, type PhotoRec, type PostRec, type UserRec } from "./state.js";
+import { GraphFail, graphError, gtime, noField, paginate, parseFields, project, silhouette, unix, type FieldSpec, type Getters } from "./util.js";
 
 export type NodeRef =
   | { type: "user"; rec: UserRec }
@@ -68,7 +68,12 @@ const pageOf = (st: MetaState, id: string) => st.pages.find((x) => x.id === id);
 const fromOf = (c: CommentRec) => (c.kind === "ig" ? { id: c.fromId, username: c.username ?? c.fromName } : nameAndId(c.fromName, c.fromId));
 
 /** What a thing's list edges hold (comments on a post, a page's feed). Returns null when the edge doesn't exist on it. */
-export function edgeItems(st: MetaState, ref: NodeRef, edge: string): NodeRef[] | null {
+/** What `/media` lists: the account's posts and reels. A story is read from `/stories`, a carousel's photos from the album's `children`. */
+export const listedMedia = (st: MetaState, igId: string) => st.media.filter((m) => m.igId === igId && !m.albumId && m.productType !== "STORY");
+/** "Stories expire after 24 hours." */
+const STORY_LIFE_MS = 24 * 3600_000;
+
+export function edgeItems(st: MetaState, ref: NodeRef, edge: string, now = Date.now()): NodeRef[] | null {
   const byNewest = <T extends { createdAt: number }>(xs: T[]) => [...xs].sort((a, b) => b.createdAt - a.createdAt);
   const byOldest = <T extends { createdAt: number }>(xs: T[]) => [...xs].sort((a, b) => a.createdAt - b.createdAt);
   switch (ref.type) {
@@ -87,9 +92,14 @@ export function edgeItems(st: MetaState, ref: NodeRef, edge: string): NodeRef[] 
     case "photo":
       return edge === "likes" || edge === "reactions" ? [] : edge === "comments" ? [] : null;
     case "ig_user":
-      return edge === "media" ? byNewest(st.media.filter((m) => m.igId === ref.rec.id)).map((rec) => ({ type: "ig_media" as const, rec })) : null;
+      if (edge === "media") return byNewest(listedMedia(st, ref.rec.id)).map((rec) => ({ type: "ig_media" as const, rec }));
+      if (edge === "stories") return byNewest(st.media.filter((m) => m.igId === ref.rec.id && m.productType === "STORY" && now - m.createdAt < STORY_LIFE_MS)).map((rec) => ({ type: "ig_media" as const, rec }));
+      return null;
     case "ig_media":
-      return edge === "comments" ? byNewest(st.comments.filter((c) => c.parentId === ref.rec.id)).map((rec) => ({ type: "comment" as const, rec })) : null;
+      if (edge === "comments") return byNewest(st.comments.filter((c) => c.parentId === ref.rec.id)).map((rec) => ({ type: "comment" as const, rec }));
+      // a carousel's photos and videos, in the order they were given
+      if (edge === "children") return st.media.filter((m) => m.albumId === ref.rec.id).map((rec) => ({ type: "ig_media" as const, rec }));
+      return null;
     default:
       return null;
   }
@@ -115,10 +125,45 @@ interface Shape {
   defaults: string[];
 }
 
+/**
+ * Fields a Page post lost in Graph v3.3 (developers.facebook.com/docs/graph-api/changelog/version3.3: "Get these
+ * fields' information using the attachments field instead"). Every version Graph still serves is past v3.3, so asking
+ * for one is an error. The wording, "(#12) type field is deprecated for versions v3.3 and higher", is as developers
+ * report it; Meta's pages don't print it.
+ */
+const DEPRECATED_POST_FIELDS = ["caption", "description", "link", "name", "object_id", "source", "type"];
+const deprecatedField = (name: string, version: string): never => {
+  throw new GraphFail(graphError(400, `(#12) ${name} field is deprecated for versions v3.3 and higher`, { code: 12 }, version));
+};
+
+const ATTACHMENT_FIELDS = ["description", "media", "media_type", "target", "title", "type", "unshimmed_url", "url"];
+/** What Graph sends for `attachments` with no sub-fields; media_type and unshimmed_url are sent when asked for. */
+const ATTACHMENT_DEFAULTS = ["description", "media", "target", "title", "type", "url"];
+
+/**
+ * `attachments{media_type,type,url,unshimmed_url,title,description}`: where a post's link or photo is read since v3.3.
+ * A link post has one "share" attachment (`url` goes through Facebook's l.php redirect, `unshimmed_url` is the address
+ * as posted); a photo post one "photo" attachment. A plain status has none, and the field is left out. The fake does
+ * not fetch the linked page, so a link has no title or description.
+ */
+function attachmentsOf(p: PostRec, photo: PhotoRec | undefined, spec: FieldSpec, version: string): unknown {
+  let full: Record<string, unknown> | null = null;
+  if (photo) {
+    const url = `https://www.facebook.com/photo.php?fbid=${photo.id}`;
+    full = { description: p.message ?? undefined, media: { image: { height: 720, src: photo.url, width: 960 } }, media_type: "photo", target: { id: photo.id, url }, type: "photo", unshimmed_url: url, url };
+  } else if (p.link) {
+    full = { media_type: "link", target: { url: p.link }, type: "share", unshimmed_url: p.link, url: `https://l.facebook.com/l.php?u=${encodeURIComponent(p.link)}` };
+  }
+  const names = spec.sub ? parseFields(spec.sub).map((f) => f.name) : ATTACHMENT_DEFAULTS;
+  for (const name of names) if (!ATTACHMENT_FIELDS.includes(name)) throw new GraphFail(noField(name, "StoryAttachment", version));
+  if (!full) return undefined;
+  return { data: [Object.fromEntries(names.map((name) => [name, full![name]]))] };
+}
+
 function shapeOf(lk: Lk<MetaState>, ref: NodeRef, version: string): Shape {
   const st = lk.state;
   const edge = (spec: FieldSpec, name: string) => {
-    const items = edgeItems(st, ref, name) ?? [];
+    const items = edgeItems(st, ref, name, lk.now()) ?? [];
     const n = Number(spec.mods.limit);
     const params: Record<string, unknown> = { limit: Number.isInteger(n) && n >= 0 ? String(n) : undefined };
     const out = paginate({ lk, path: "", params: params as any, token: null }, items, (child) => render(lk, child, spec.sub, version), spec.mods.summary !== undefined && spec.mods.summary !== "false" ? { summary: summaryFor(st, ref, name) } : {});
@@ -166,7 +211,12 @@ function shapeOf(lk: Lk<MetaState>, ref: NodeRef, version: string): Shape {
           link: () => `https://www.facebook.com/${p.username || p.id}`,
           username: () => p.username,
           website: () => p.website,
-          access_token: () => p.token,
+          // After the person removed the app its page tokens are dead; signing in again hands out new ones.
+          access_token: () => {
+            const rec = st.tokens[p.token];
+            if (!rec || rec.revokedAt) p.token = mintToken(lk, "page", { pageId: p.id });
+            return p.token;
+          },
           tasks: () => PAGE_TASKS,
           is_published: () => true,
           verification_status: () => "not_verified",
@@ -191,8 +241,8 @@ function shapeOf(lk: Lk<MetaState>, ref: NodeRef, version: string): Shape {
           from: () => nameAndId(page?.name ?? "", p.pageId),
           permalink_url: () => `https://www.facebook.com/${p.pageId}/posts/${postPart(p.id)}`,
           status_type: () => (p.kind === "photo" ? "added_photos" : p.kind === "link" ? "shared_story" : "mobile_status_update"),
-          type: () => p.kind,
-          link: () => p.link ?? undefined,
+          ...Object.fromEntries(DEPRECATED_POST_FIELDS.map((name) => [name, () => deprecatedField(name, version)])),
+          attachments: (spec) => attachmentsOf(p, photo, spec, version),
           full_picture: () => photo?.url,
           picture: () => photo?.url,
           is_published: () => p.published,
@@ -276,10 +326,10 @@ function shapeOf(lk: Lk<MetaState>, ref: NodeRef, version: string): Shape {
           website: () => g.website,
           followers_count: () => g.followers,
           follows_count: () => g.follows,
-          media_count: () => g.mediaBase + st.media.filter((m) => m.igId === g.id).length,
+          media_count: () => g.mediaBase + listedMedia(st, g.id).length,
           profile_picture_url: () => silhouette(320).data.url,
           ig_id: () => Number(g.id.slice(-10)),
-          ...edges(["media"]),
+          ...edges(["media", "stories"]),
         },
       };
     }
@@ -295,15 +345,17 @@ function shapeOf(lk: Lk<MetaState>, ref: NodeRef, version: string): Shape {
           media_product_type: () => m.productType,
           media_url: () => m.url,
           thumbnail_url: () => (m.mediaType === "VIDEO" ? m.url : undefined),
-          permalink: () => `https://www.instagram.com/${m.productType === "REELS" ? "reel" : "p"}/${m.shortcode}/`,
+          // "Some fields, such as permalink, cannot be used on photos within albums (children)."
+          permalink: () => (m.albumId ? undefined : `https://www.instagram.com/${m.productType === "REELS" ? "reel" : "p"}/${m.shortcode}/`),
           shortcode: () => m.shortcode,
           timestamp: () => gtime(m.createdAt),
           like_count: () => m.likes,
-          comments_count: () => topLevelComments(st, m.id),
+          // Every comment on the media, replies included (the IG Media reference: the count "includes replies").
+          comments_count: () => st.comments.filter((c) => c.rootId === m.id).length,
           username: () => ig?.username,
           owner: () => ({ id: m.igId }),
           is_comment_enabled: () => true,
-          ...edges(["comments"]),
+          ...edges(["comments", "children"]),
         },
       };
     }

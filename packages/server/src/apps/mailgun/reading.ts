@@ -1,5 +1,6 @@
 /**
- * What your app reads from Mailgun: the events log, delivery statistics, and address validation.
+ * What your app reads from Mailgun: the events log and delivery statistics (both deprecated by Mailgun, in favour of the
+ * Logs API in logs.ts and the Metrics API, which this fake doesn't have), and address validation.
  */
 import type { FakeApp } from "../../define-app.js";
 import { lkOf } from "../../define-app.js";
@@ -55,7 +56,8 @@ export function registerReading(app: FakeApp) {
     const address = new URL(c.req.url).searchParams.get("address");
     if (!address) return problemBody(c, 400, "Missing required parameter: address");
     const v = validate(address);
-    return c.json({ address: v.address, is_disposable_address: v.disposable, is_role_address: v.role, reason: v.reasons, result: v.result, risk: v.risk, ...(v.didYouMean ? { engagement: { engaging: false, behavior: "disengaged" } } : {}) });
+    // `did_you_mean` is there only when Mailgun has a suggestion (a mistyped well-known domain).
+    return c.json({ address: v.address, ...(v.didYouMean ? { did_you_mean: v.didYouMean } : {}), is_disposable_address: v.disposable, is_role_address: v.role, reason: v.reasons, result: v.result, risk: v.risk, ...(v.didYouMean ? { engagement: { engaging: false, behavior: "disengaged", is_bot: false } } : {}) });
   });
 
   // The older public validation: `is_valid`, the parts of the address, and a suggestion.
