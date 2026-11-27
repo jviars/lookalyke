@@ -34,6 +34,13 @@ export function StatusText({ status }: { status: ActivityEvent["status"] }) {
  * line under it, then the status code and time on the right. Failed webhooks
  * get Send again; a service set to Down gets Bring back up.
  */
+/** A sentence with `code` in backticks, as the server writes commands: the backticked part in mono. */
+export function Sentence({ text }: { text: string }) {
+  const parts = text.split("`");
+  if (parts.length < 3) return <>{text}</>;
+  return <>{parts.map((p, i) => (i % 2 ? <code key={i} className="mono">{p}</code> : p))}</>;
+}
+
 /** A webhook waiting for `lookalyke listen`: copies the command to run where the app runs. */
 function CopyListenButton() {
   const publicUrl = useStore((s) => s.publicUrl);
@@ -53,7 +60,9 @@ export function EventRow({ event: e, now, onOpen }: Props) {
     <li className="row">
       {app && <AppTile logo={app.logo} />}
       <div className="row__body">
-        <div className="row__title">{e.sentence}</div>
+        <div className="row__title">
+          <Sentence text={e.sentence} />
+        </div>
         <div className="row__line mono" title={technicalLine(e)}>
           {onOpen ? (
             <button className="row__link" onClick={onOpen}>
