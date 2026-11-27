@@ -132,8 +132,14 @@ export function Sidebar() {
               <span className="account__name">{name}</span>
               <span className="account__sandbox">
                 <span className={`dot ${active?.active ? "dot--green" : "dot--idle"}`} />
-                {active?.name} sandbox
-                {active?.listening?.length ? <span className="account__listening" title={`lookalyke listen is running on ${active.listening.join(", ")}`}>{" · listening"}</span> : null}
+                {/* While `lookalyke listen` runs, "listening" takes the place of the word "sandbox" so the line still fits. */}
+                {active?.listening?.length ? (
+                  <span className="account__listening" title={`${active.name} sandbox. lookalyke listen is running on ${active.listening.join(", ")}`}>
+                    {active.name} {"\u00b7"} listening
+                  </span>
+                ) : (
+                  <>{active?.name} sandbox</>
+                )}
               </span>
             </motion.span>
           </button>
