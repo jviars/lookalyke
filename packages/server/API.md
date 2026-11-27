@@ -116,7 +116,7 @@ Events:
 |---|---|
 | `GET /activity?limit=500` | `ActivityEvent[]` newest first |
 | `DELETE /activity` | -> `{ ok: true, message: "Activity cleared" }` clears this sandbox's log (the dashboard's "Clear") |
-| `POST /deliveries/:id/resend` | send one webhook delivery again now -> `{ message }`, the text of the outcome, after waiting up to 10 s: "Your app answered 200" / "Your app answered 500" / "Couldn't reach your app" / "Didn't send it. host:port isn't on the allowed list." / "Still sending. Check Activity in a moment." Always 200 when the delivery is in this sandbox, else 404. |
+| `POST /deliveries/:id/resend` | send one webhook delivery again now -> `{ message }`, the text of the outcome, after waiting up to 10 s: "Your app answered 200" / "Your app answered 500" / "Couldn't reach your app" / "Didn't send it. host:port isn't on the allowed list." / "Still sending. Check Activity in a moment." / the waiting sentence (below, "The webhook relay") when it goes through `lookalyke listen` and none is connected. Always 200 when the delivery is in this sandbox, else 404. |
 | `POST /activity/:id/resend` | same for a webhook Activity row (its id is the delivery id); 400 for a request row |
 | `PUT /apps/:id` | `{ on: boolean }` -> `{ enabled: string[], message }` ("Stripe turned on at /stripe", "Stripe turned off"). Unknown app 404. Turning an app on also clears the "Turn on" ask on requests that were turned away while it was off. |
 | `PUT /apps/:id/parts/:part` | `{ on: boolean }` -> `{ partsOff: string[], message }` (`partsOff` is the same list as in bootstrap, across all apps; "Google Maps turned off") |
@@ -156,8 +156,9 @@ Events:
 | `POST /webhook-hosts` | `{ host }` -> `string[]` (a host name with an optional port; a pasted `https://host:port/path` is cut down to `host:port`; lower-cased; 400 otherwise) |
 | `DELETE /webhook-hosts/:host` | `string[]` |
 
-`Sandbox` (dashboard type): `{ id, name, usedBy, empties?, appsOn, active, secretKey, publicKey, webhookSecrets, webhookTargets }`
-where `active` is "had a request in the last 5 minutes", `webhookSecrets`/`webhookTargets` are maps app id -> value
+`Sandbox` (dashboard type): `{ id, name, usedBy, empties?, appsOn, active, secretKey, publicKey, webhookSecrets, webhookTargets, listening? }`
+where `active` is "had a request in the last 5 minutes", `listening` the machine names running `lookalyke listen` for it
+(present only while one is connected; a change sends the `sandboxes` slice), `webhookSecrets`/`webhookTargets` are maps app id -> value
 (only for apps with a signing secret / a target set; the server fills `webhookSecrets` for every app that signs, or whose Connect panel
 shows a signing secret). `empties` is present only when true. Rotating keys stops the old secret and public key at once (every request
 looks its key up); `lkt_<sandbox>_...` tokens an app issued for OAuth are tied to the sandbox rather than to a key and keep working.
@@ -165,6 +166,27 @@ looks its key up); `lkt_<sandbox>_...` tokens an app issued for OAuth are tied t
 `ActivityEvent.action.kind` is `"resend"`, `"bringUp"` or `"turnOn"` (a request that was turned away because its app is off). Rows for
 requests turned away by Break things "Down" are folded into one per service ("Cloudflare is set to Down, so 2 requests were turned
 away"), and stay folded after Bring back up (without attention or action).
+
+## The webhook relay (`lookalyke listen`)
+
+A hosted copy can't reach an app on someone's own machine, so a webhook whose address is loopback or private (`localhost`,
+`*.localhost`, `127.0.0.0/8`, `::1`, `10/8`, `172.16/12`, `192.168/16`, `*.local`) and isn't on the allowed list goes through
+the sandbox's `lookalyke listen` instead of being fetched. A copy bound to loopback sends to its own machine itself and never
+relays. Both routes take the sandbox's **secret** key as `Authorization: Bearer <key>` (no dashboard sign-in; a public or
+unknown key is 401), are outside `/_lookalyke/api`, and answer only to the copy's host names like the rest (`src/api/relay.ts`,
+`src/relay.ts`).
+
+| Route | Body -> answer |
+|---|---|
+| `GET /_lookalyke/relay` | Server-Sent Events. Optional header `x-lookalyke-machine: <name>` (what the dashboard shows, 80 characters at most). `retry: 3000`, then `hello` `{ sandbox, listener, pingMs }`, then a `delivery` `{ id, url, method: "POST", headers, body }` for each webhook to send (the headers carry the signature, exactly as Lookalyke would send them; post the body byte for byte), and a `: ping` comment every `pingMs` (20 s; `LOOKALYKE_SSE_PING_MS`). Rotating the sandbox's keys or deleting it closes the stream. |
+| `POST /_lookalyke/relay/result` | `{ id, status: 100..599 \| null, body?: string, tookMs: number, error?: string }` (`status: null` when the app couldn't be reached; `error` says why) -> `{ ok: true }`. 404 when that delivery isn't out with a listener of this sandbox (another sandbox's, or past the 30 s it has to report); 400 for a malformed body. |
+
+Any listener of the sandbox may take a delivery (the least busy one); several may be connected. Each try through a listener
+is recorded like any other (status, the answer cut to 4,000 characters, the time) with `via: <machine>`, and Activity says
+"It answered 200 (through lookalyke listen)". With no listener connected the delivery's state is `waiting`: not failed, no
+tries used, Activity says "Waiting for your app: start \`npx lookalyke listen\` where it runs" (`attention`, status `Waiting`).
+Waiting deliveries go out, oldest first, as soon as a listener connects. A listener that drops puts the deliveries it was
+carrying back to waiting. A listener that doesn't report within 30 s counts as a try with no answer.
 
 ## Secrets
 

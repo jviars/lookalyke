@@ -9,6 +9,7 @@ import { mountBootstrap } from "./bootstrap.js";
 import { mountConnect } from "./connect.js";
 import { mountPanels } from "./panels.js";
 import { mountPeople } from "./people.js";
+import { mountRelay } from "./relay.js";
 import { mountSandboxes } from "./sandboxes.js";
 import { mountSeeds } from "./seeds.js";
 import { mountAccount, mountPublicAuth } from "./session.js";
@@ -45,4 +46,5 @@ export function mountApi(app: Hono, core: Core, auth: Auth) {
   api.all("*", (c) => c.json({ error: "Lookalyke has nothing at that address." }, 404));
   app.route("/_lookalyke/api", api);
   mountStream(app, deps);
+  mountRelay(app, deps);
 }

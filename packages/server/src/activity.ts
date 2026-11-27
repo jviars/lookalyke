@@ -34,6 +34,9 @@ export interface ActivityDto {
 
 export type AppNamer = (appId: string) => string;
 
+/** A delivery to a private address on a hosted copy, with no \`lookalyke listen\` connected for its sandbox. */
+export const WAITING_SENTENCE = "Waiting for your app: start `npx lookalyke listen` where it runs";
+
 const minutes = (ms: number) => Math.max(1, Math.round(ms / 60_000));
 const pretty = (s: string | null, ct?: string) => (s ? redactBody(s, ct) : "");
 
@@ -82,8 +85,12 @@ export function deliveryToActivity(d: DeliveryRow, nameOf: AppNamer, publicUrl: 
   let tone: ActivityDto["status"]["tone"] = "ok";
   let text: string;
   if (d.state === "delivered") {
-    sentence = `${d.sentence ?? `Sent ${d.event} to your app`}. It answered ${answered}.`.replace(/\.\. /g, ". ");
+    sentence = `${d.sentence ?? `Sent ${d.event} to your app`}. It answered ${answered}${d.via ? " (through lookalyke listen)" : ""}.`.replace(/\.\. /g, ". ");
     text = String(answered);
+  } else if (d.state === "waiting") {
+    sentence = WAITING_SENTENCE;
+    text = "Waiting";
+    tone = "warn";
   } else if (d.state === "pending") {
     sentence = `Sending ${d.event} to your app\u2026`;
     text = "Sending";
@@ -105,6 +112,7 @@ export function deliveryToActivity(d: DeliveryRow, nameOf: AppNamer, publicUrl: 
         : `Couldn't reach your app. Gave up after ${d.attempts} tries.`;
   }
   const bad = d.state === "retrying" || d.state === "failed";
+  const via = d.via ? ` \u00b7 through lookalyke listen on ${d.via}` : "";
   return {
     id: d.id,
     appId: d.appId,
@@ -118,11 +126,11 @@ export function deliveryToActivity(d: DeliveryRow, nameOf: AppNamer, publicUrl: 
     lineOverride: `${app} webhook \u00b7 \u2192 ${host}${urlPath} ${d.event}`,
     status: { text, tone },
     httpStatus: answered,
-    attention: bad || undefined,
+    attention: bad || d.state === "waiting" || undefined,
     action: bad ? { kind: "resend", label: "Send again" } : undefined,
     detail: {
       tookMs: d.tookMs ?? 0,
-      from: `${app} fake \u00b7 ${publicUrl.replace(/^https?:\/\//, "")}`,
+      from: `${app} fake \u00b7 ${publicUrl.replace(/^https?:\/\//, "")}${via}`,
       whyFailed: d.error && /allowed list/.test(d.error) ? { text: d.error, linkLabel: "Change in Setup", to: "/setup#webhooks" } : undefined,
       sent: pretty(d.payload, d.contentType),
       answered: d.responseBody ? pretty(d.responseBody) : d.error ? d.error : "(nothing yet)",

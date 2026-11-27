@@ -44,6 +44,8 @@ export function sandboxDto(core: Core, sb: SandboxRow) {
     secretKey: sb.secretKey,
     publicKey: sb.publicKey,
     ...webhookMaps(core, sb),
+    // The machines running `lookalyke listen` for this sandbox; left out when there are none.
+    ...(core.relay.connected(sb.id) ? { listening: core.relay.machines(sb.id) } : {}),
   };
 }
 

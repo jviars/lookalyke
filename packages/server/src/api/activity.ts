@@ -1,6 +1,7 @@
 /** The request log, and sending a webhook delivery again. */
 import type { Context, Hono } from "hono";
 import { HttpError, notFound } from "../errors.js";
+import { WAITING_SENTENCE } from "../activity.js";
 import type { DeliveryRow } from "../store.js";
 import { sandboxOf, type Deps } from "./util.js";
 
@@ -9,6 +10,7 @@ const WAIT_MS = 10_000;
 /** What happened to a delivery, in the words the dashboard shows in its toast. */
 export function outcomeText(d: DeliveryRow): string {
   if (d.state === "pending") return "Still sending. Check Activity in a moment.";
+  if (d.state === "waiting") return `${WAITING_SENTENCE}.`;
   if (d.statusCode !== null) return `Your app answered ${d.statusCode}`;
   if (d.error && /allowed list/.test(d.error)) return `Didn't send it. ${d.error}`;
   return "Couldn't reach your app";

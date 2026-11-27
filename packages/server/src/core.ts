@@ -9,6 +9,7 @@ import type { AppDefinition, FakeApp, Lk, Mode, Note, SeedInfo, Tag } from "./de
 import { Hono } from "hono";
 import type { Db } from "./db.js";
 import { Hub } from "./hub.js";
+import { Relay } from "./relay.js";
 import { makeId, newSigningSecret, randomBase62 } from "./ids.js";
 import { Store, type BehaviorRow, type DeliveryRow, type RequestRow, type SandboxRow } from "./store.js";
 import { WebhookEngine } from "./webhooks.js";
@@ -43,6 +44,12 @@ export class Core {
   readonly store: Store;
   readonly hub = new Hub();
   readonly engine: WebhookEngine;
+  /** `lookalyke listen` connections, per sandbox. A change shows in the sandbox list and sends what was waiting. */
+  readonly relay = new Relay((sandboxId) => {
+    this.hub.changedAll("sandboxes");
+    // After the listener's hello has gone out.
+    setImmediate(() => this.engine.flushWaiting(sandboxId));
+  });
   readonly apps = new Map<string, AppDefinition<any>>();
   readonly routers = new Map<string, FakeApp>();
   /**
@@ -74,6 +81,7 @@ export class Core {
       config: opts.config,
       signerFor: (appId) => this.apps.get(appId)?.sign?.bind(this.apps.get(appId)),
       onChange: (d) => this.onDelivery(d),
+      relay: this.relay,
     });
   }
 
@@ -147,12 +155,14 @@ export class Core {
     if (out && typeof out !== "string" && out.id !== id) {
       this.invalidate(id);
       this.hub.move(id, out.id);
+      this.relay.move(id, out.id);
     }
     if (out && typeof out !== "string") this.hub.changedAll("sandboxes");
     return out;
   }
 
   deleteSandbox(id: string) {
+    this.relay.closeAll(id);
     this.invalidate(id);
     this.store.deleteSandbox(id);
     this.hub.changedAll("sandboxes");
@@ -161,6 +171,7 @@ export class Core {
   /** New keys. The old ones stop working at once: every request looks its key up in the database. */
   rotateKeys(id: string): SandboxRow | null {
     const sb = this.store.rotateKeys(id);
+    if (sb) this.relay.closeAll(id);
     if (sb) this.hub.changedAll("sandboxes");
     return sb;
   }

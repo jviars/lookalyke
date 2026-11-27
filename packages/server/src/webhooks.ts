@@ -4,9 +4,10 @@
  * public server this stops Lookalyke being used to reach machines on a private network.
  */
 import type { ServerConfig } from "./config.js";
-import { isLoopback } from "./config.js";
+import { isLoopback, isPrivateHost } from "./config.js";
 import type { DeliveryRef, SignArgs, WebhookEvent } from "./define-app.js";
 import { makeId } from "./ids.js";
+import type { Relay, RelayOutcome } from "./relay.js";
 import type { DeliveryRow, Store } from "./store.js";
 
 /** Seconds until each retry, as the real services do it (the first one is "tries again in 1 min"). */
@@ -21,6 +22,8 @@ export interface EngineDeps {
   signerFor: Signer;
   /** Called whenever a delivery's state changes, so Activity can update. */
   onChange: (d: DeliveryRow) => void;
+  /** `lookalyke listen` connections: how a hosted copy reaches an app on someone's own machine. */
+  relay: Relay;
   fetchImpl?: typeof fetch;
 }
 
@@ -47,7 +50,8 @@ export class WebhookEngine {
   setAllowedHosts(hosts: string[]) {
     this.deps.store.setMeta("webhook_hosts", JSON.stringify([...new Set(hosts.map((h) => h.trim()).filter(Boolean))]));
   }
-  check(rawUrl: string): { ok: true; url: URL } | { ok: false; reason: string } {
+  /** `relay`: a private address on a hosted copy, sent through the sandbox's `lookalyke listen` rather than fetched. */
+  check(rawUrl: string): { ok: true; url: URL; relay?: true } | { ok: false; reason: string } {
     let url: URL;
     try {
       url = new URL(rawUrl);
@@ -58,7 +62,10 @@ export class WebhookEngine {
     const hosts = this.allowedHosts();
     if (hosts.some((h) => hostMatches(url, h))) return { ok: true, url };
     // On a copy that only this machine can reach, the machine's own addresses are allowed without being listed.
-    if (isLoopback(this.deps.config.host) && isLoopback(url.hostname.replace(/^\[|\]$/g, ""))) return { ok: true, url };
+    const host = url.hostname.replace(/^\[|\]$/g, "");
+    if (isLoopback(this.deps.config.host)) {
+      if (isLoopback(host)) return { ok: true, url };
+    } else if (isPrivateHost(host)) return { ok: true, url, relay: true };
     const shown = `${url.hostname}${url.port ? `:${url.port}` : ""}`;
     return { ok: false, reason: `${shown} isn't on the allowed list.` };
   }
@@ -97,6 +104,7 @@ export class WebhookEngine {
         tookMs: null,
         secret: target.secret,
         sentence: args.event.sentence ?? null,
+        via: null,
       };
       this.deps.store.insertDelivery(row);
       out.push({ id: row.id, url: row.url, event: row.event });
@@ -128,30 +136,43 @@ export class WebhookEngine {
         ...(sign && d.secret ? sign({ secret: d.secret, url: d.url, body: d.payload, payload: safeParse(d.payload, d.contentType), contentType: d.contentType, event: d.event, deliveryId: d.id, timestamp }) : {}),
         ...d.headers,
       };
-      let res: Response | null = null;
-      let error: string | null = null;
-      try {
-        res = await (this.deps.fetchImpl ?? fetch)(d.url, { method: "POST", headers, body: d.payload, redirect: "manual", signal: AbortSignal.timeout(10_000) });
-      } catch (e: any) {
-        error = describeNetworkError(e);
-      }
-      const tookMs = Date.now() - started;
-      if (res) {
-        const text = (await res.text().catch(() => "")).slice(0, 4000);
-        if (res.status >= 200 && res.status < 300) {
-          this.finish(d, { state: "delivered", statusCode: res.status, responseBody: text, error: null, tookMs, attempts: d.attempts + 1, nextAt: null });
+      let out: RelayOutcome;
+      let via: string | null = null;
+      if (verdict.relay) {
+        const sent = this.deps.relay.send(d.sandboxId, { id: d.id, url: d.url, method: "POST", headers, body: d.payload });
+        const r = sent && (await sent);
+        // No listener, or it went away mid-way: wait for one, without using a try.
+        if (!r || "dropped" in r) {
+          this.finish(d, { state: "waiting", nextAt: null });
+          if (r && this.deps.relay.connected(d.sandboxId)) setImmediate(() => void this.attempt(id));
           return;
         }
-        this.scheduleRetry(d, { statusCode: res.status, responseBody: text, error: null, tookMs });
+        via = r.machine;
+        out = "outcome" in r ? r.outcome : { status: null, body: "", tookMs: Date.now() - started, error: `lookalyke listen on ${r.machine} didn't say what your app answered.` };
+      } else {
+        out = { status: null, body: "", tookMs: 0, error: null };
+        try {
+          const res = await (this.deps.fetchImpl ?? fetch)(d.url, { method: "POST", headers, body: d.payload, redirect: "manual", signal: AbortSignal.timeout(10_000) });
+          out.tookMs = Date.now() - started;
+          out.status = res.status;
+          out.body = await res.text().catch(() => "");
+        } catch (e: any) {
+          out.tookMs = Date.now() - started;
+          out.error = describeNetworkError(e);
+        }
+      }
+      const text = out.status === null ? null : out.body.slice(0, 4000);
+      if (out.status !== null && out.status >= 200 && out.status < 300) {
+        this.finish(d, { state: "delivered", statusCode: out.status, responseBody: text, error: null, tookMs: out.tookMs, attempts: d.attempts + 1, nextAt: null, via });
         return;
       }
-      this.scheduleRetry(d, { statusCode: null, responseBody: null, error, tookMs });
+      this.scheduleRetry(d, { statusCode: out.status, responseBody: text, error: out.status === null ? out.error : null, tookMs: out.tookMs, via });
     } finally {
       this.inFlight.delete(id);
     }
   }
 
-  private scheduleRetry(d: DeliveryRow, r: { statusCode: number | null; responseBody: string | null; error: string | null; tookMs: number }) {
+  private scheduleRetry(d: DeliveryRow, r: { statusCode: number | null; responseBody: string | null; error: string | null; tookMs: number; via: string | null }) {
     const attempts = d.attempts + 1;
     if (attempts >= MAX_ATTEMPTS) {
       this.finish(d, { state: "failed", attempts, nextAt: null, ...r });
@@ -174,6 +195,12 @@ export class WebhookEngine {
     this.deps.store.updateDelivery(id, { state: "pending", attempts: 0, nextAt: null, error: null });
     await this.attempt(id);
     return this.deps.store.getDelivery(id);
+  }
+
+  /** A listener connected: the deliveries waiting for one go now, oldest first. */
+  flushWaiting(sandboxId: string) {
+    if (!this.deps.relay.connected(sandboxId)) return;
+    for (const d of this.deps.store.waitingDeliveries(sandboxId)) void this.attempt(d.id);
   }
 
   /* ----- the retry clock ----- */

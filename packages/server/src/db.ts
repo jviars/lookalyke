@@ -145,7 +145,8 @@ create table if not exists deliveries (
   updated_at integer not null,
   took_ms integer,
   secret text,
-  sentence text
+  sentence text,
+  via text
 );
 create index if not exists deliveries_sb on deliveries(sandbox_id, created_at desc);
 create index if not exists deliveries_due on deliveries(state, next_at);
@@ -173,6 +174,9 @@ export function openDb({ dataDir }: DbOptions): Db {
   db.pragma("foreign_keys = ON");
   db.pragma("synchronous = NORMAL");
   db.exec(SCHEMA);
+  // Columns added after a table was first made: `create table if not exists` leaves an older table as it was.
+  const cols = new Set((db.prepare("pragma table_info(deliveries)").all() as Array<{ name: string }>).map((c) => c.name));
+  if (!cols.has("via")) db.exec("alter table deliveries add column via text");
   return db;
 }
 

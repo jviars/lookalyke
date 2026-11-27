@@ -194,6 +194,7 @@ function replyStatusLabel(lk: Lk<any>, m: ConvMessage): string {
   const d = lk.deliveryStatus(id);
   if (!d) return "Sent \u00b7 no answer";
   if (d.state === "pending") return "Sending\u2026";
+  if (d.state === "waiting") return "Sent \u00b7 waiting for lookalyke listen";
   if (d.statusCode !== null && d.statusCode !== undefined) return `Sent \u00b7 your app answered ${d.statusCode}`;
   return "Sent \u00b7 no answer";
 }

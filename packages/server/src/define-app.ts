@@ -113,8 +113,8 @@ export interface Lk<S = Record<string, any>> {
   requestId: string | null;
   /** Another app's records in this sandbox (OpenAI and Anthropic share one set of reply rules). Saved with that app. */
   stateOf(appId: string): any;
-  /** How a webhook you sent turned out: "pending" | "delivered" | "retrying" | "failed", and what your app answered. */
-  deliveryStatus(id: string): { state: "pending" | "delivered" | "retrying" | "failed"; statusCode: number | null; error: string | null } | null;
+  /** How a webhook you sent turned out: "pending" | "delivered" | "retrying" | "failed" | "waiting" (for `lookalyke listen`), and what your app answered. */
+  deliveryStatus(id: string): { state: "pending" | "delivered" | "retrying" | "failed" | "waiting"; statusCode: number | null; error: string | null } | null;
 }
 
 export type FakeBindings = { lk: Lk<any> };

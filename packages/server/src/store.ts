@@ -51,7 +51,8 @@ export interface RequestRow {
   tone: Tone;
 }
 
-export type DeliveryState = "pending" | "delivered" | "failed" | "retrying";
+/** `waiting`: it goes through `lookalyke listen`, and none is connected yet. Not a failure; no tries are used. */
+export type DeliveryState = "pending" | "delivered" | "failed" | "retrying" | "waiting";
 
 export interface DeliveryRow {
   id: string;
@@ -75,6 +76,8 @@ export interface DeliveryRow {
   tookMs: number | null;
   secret: string | null;
   sentence: string | null;
+  /** The machine whose `lookalyke listen` carried the last try, or null when Lookalyke sent it itself. */
+  via: string | null;
 }
 
 export interface AccountRow {
@@ -148,6 +151,7 @@ const deliveryFrom = (r: any): DeliveryRow => ({
   tookMs: r.took_ms,
   secret: r.secret,
   sentence: r.sentence,
+  via: r.via ?? null,
 });
 
 const accountFrom = (r: any): AccountRow => ({
@@ -422,8 +426,8 @@ export class Store {
   insertDelivery(d: DeliveryRow) {
     this.db
       .prepare(
-        `insert into deliveries(id,sandbox_id,app_id,part,request_id,event,url,payload,headers,content_type,state,attempts,status_code,response_body,error,next_at,created_at,updated_at,took_ms,secret,sentence)
-         values(@id,@sandbox_id,@app_id,@part,@request_id,@event,@url,@payload,@headers,@content_type,@state,@attempts,@status_code,@response_body,@error,@next_at,@created_at,@updated_at,@took_ms,@secret,@sentence)`,
+        `insert into deliveries(id,sandbox_id,app_id,part,request_id,event,url,payload,headers,content_type,state,attempts,status_code,response_body,error,next_at,created_at,updated_at,took_ms,secret,sentence,via)
+         values(@id,@sandbox_id,@app_id,@part,@request_id,@event,@url,@payload,@headers,@content_type,@state,@attempts,@status_code,@response_body,@error,@next_at,@created_at,@updated_at,@took_ms,@secret,@sentence,@via)`,
       )
       .run({
         id: d.id,
@@ -447,15 +451,16 @@ export class Store {
         took_ms: d.tookMs,
         secret: d.secret,
         sentence: d.sentence,
+        via: d.via,
       });
   }
-  updateDelivery(id: string, patch: Partial<Pick<DeliveryRow, "state" | "attempts" | "statusCode" | "responseBody" | "error" | "nextAt" | "tookMs" | "headers">>) {
+  updateDelivery(id: string, patch: Partial<Pick<DeliveryRow, "state" | "attempts" | "statusCode" | "responseBody" | "error" | "nextAt" | "tookMs" | "headers" | "via">>) {
     const cur = this.getDelivery(id);
     if (!cur) return;
     const n = { ...cur, ...patch, updatedAt: now() };
     this.db
-      .prepare("update deliveries set state=?, attempts=?, status_code=?, response_body=?, error=?, next_at=?, took_ms=?, headers=?, updated_at=? where id=?")
-      .run(n.state, n.attempts, n.statusCode, n.responseBody, n.error, n.nextAt, n.tookMs, JSON.stringify(n.headers), n.updatedAt, id);
+      .prepare("update deliveries set state=?, attempts=?, status_code=?, response_body=?, error=?, next_at=?, took_ms=?, headers=?, via=?, updated_at=? where id=?")
+      .run(n.state, n.attempts, n.statusCode, n.responseBody, n.error, n.nextAt, n.tookMs, JSON.stringify(n.headers), n.via, n.updatedAt, id);
   }
   getDelivery(id: string): DeliveryRow | null {
     const r = this.db.prepare("select * from deliveries where id = ?").get(id);
@@ -474,6 +479,9 @@ export class Store {
     sql += " order by created_at desc, rowid desc limit ?";
     args.push(opts.limit ?? 500);
     return (this.db.prepare(sql).all(...args) as any[]).map(deliveryFrom);
+  }
+  waitingDeliveries(sandboxId: string): DeliveryRow[] {
+    return (this.db.prepare("select * from deliveries where sandbox_id = ? and state = 'waiting' order by created_at").all(sandboxId) as any[]).map(deliveryFrom);
   }
   dueDeliveries(t: number): DeliveryRow[] {
     return (this.db.prepare("select * from deliveries where state = 'retrying' and next_at is not null and next_at <= ? order by next_at limit 50").all(t) as any[]).map(deliveryFrom);

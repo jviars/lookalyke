@@ -120,6 +120,7 @@ export function buildDemoLog(now: number, sandboxId: string, webhookSecret: stri
       tookMs: d.took,
       secret: webhookSecret,
       sentence: `Sent ${d.event} to your app`,
+      via: null,
     });
   };
 
