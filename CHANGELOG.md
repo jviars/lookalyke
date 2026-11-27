@@ -7,6 +7,14 @@
   `POST /webhooks` (change, rotate, test, delete). Those webhooks get 2026-03-30 events, including
   `message.undelivered`, signed Standard Webhooks style so `svix` verifies them. Built from Quo's published OpenAPI
   spec for that version.
+- OpenAI's `GET /v1/models` lists OpenAI's own model ids, never a Claude model the shared AI engine has seen.
+- Anthropic answers `GET /v1/models` and `GET /v1/models/{model_id}` in Anthropic's shape (a 404 for an unknown id).
+- QuickBooks revokes at Intuit's `/v2/oauth2/tokens/revoke` (and still `/oauth2/v1/tokens/revoke`).
+- Google answers `POST /revoke` (token in the body or query string) and `GET /tokeninfo`, as oauth2.googleapis.com does.
+- Meta's `content_publishing_limit` answers `config.quota_total`, and `DELETE /{user-id}/permissions` disconnects the app.
+- ABC Supply answers account search, item search, frequent and recent items, and item pictures, shaped from
+  Crewtavo's client (ABC's docs aren't public).
+- fal's SAM 3 returns up to 40 masks (was 10).
 
 ## 0.1.0
 

@@ -1,3 +1,4 @@
+import { mountSearch } from "./search.js";
 import { defineApp, lkOf, type Note } from "../../define-app.js";
 import { mountCatalog } from "./catalog.js";
 import { abcOpen, authenticate, mountOauth } from "./oauth.js";
@@ -31,6 +32,7 @@ export default defineApp<AbcState>({
       return authenticate(c, next);
     });
     mountOauth(app);
+    mountSearch(app);
     mountCatalog(app);
     mountOrders(app);
     app.all("*", (c) => {
@@ -65,6 +67,7 @@ export default defineApp<AbcState>({
   },
 
   notes: [
+    "POST /api/account/v1/search/accounts, POST /api/product/v1/search/items, GET /api/product/v1/items/{account}/frequents and /recents, and GET /api/product/v1/items/{assetId}/images answer from the seeded catalogue in the shapes Crewtavo's client sends and reads (itemDescription, supplierName, familyId, shipTos), not ABC's docs, which aren't public.",
     "ABC Supply's partner API is not public (developer.abcsupply.com is not reachable without a partner login), so these shapes are modelled from what is known of it and from how Maple Crew uses it: the paths are the ones the dashboard shows, the bodies are a faithful minimum. Check a field name against your partner docs before relying on it.",
     "Auth: send the sandbox's key as Authorization: Bearer <key> (what Connect's curl does), or sign in the partner way: POST /oauth2/token with grant_type=client_credentials and client_id + client_secret (form body, or HTTP Basic). The secret is the sandbox's key; the client id is accepted as it comes. Tokens last an hour and carry scopes (location.read, product.read, pricing.read, order.read, order.write); a missing one is a 403.",
     "Errors are { code, message, errors: [{ field, message }] }: 400 for a request that doesn't validate (every problem is listed), 401 for a bad or expired token, 403 for a missing scope, 404 for an item, branch or order that doesn't exist, 409 for changing or cancelling an order that is no longer Received. The token endpoint answers in OAuth's own shape ({ error, error_description }).",

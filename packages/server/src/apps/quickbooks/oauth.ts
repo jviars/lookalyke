@@ -4,7 +4,7 @@
  *   GET  /connect/oauth2               our own sign-in card, plainly labelled as Lookalyke's fake (never Intuit's look)
  *   POST /connect/oauth2/decision      the card's form: pick the company, then back to redirect_uri with code, state, realmId
  *   POST /oauth2/v1/tokens/bearer      authorization_code and refresh_token grants; Basic clientId:clientSecret
- *   POST /oauth2/v1/tokens/revoke      revoke a refresh token (and the access tokens it made) or an access token
+ *   POST /v2/oauth2/tokens/revoke      (and /oauth2/v1/tokens/revoke) revoke a refresh token (and the access tokens it made) or an access token
  *   GET  /.well-known/openid-configuration   (also openid_configuration and openid_sandbox_configuration)
  *
  * The client id is the sandbox's PUBLIC key and the client secret is its secret key. A browser carries no key, so these
@@ -23,14 +23,16 @@ const GRACE_MS = 24 * 3600 * 1000;
 const DEFAULT_SCOPE = "com.intuit.quickbooks.accounting";
 
 const TOKEN_PATH = "/oauth2/v1/tokens/bearer";
-const REVOKE_PATH = "/oauth2/v1/tokens/revoke";
+// Intuit's discovery document names /v2/oauth2/tokens/revoke (on developer.api.intuit.com); the v1 path is kept for older callers.
+const REVOKE_PATH = "/v2/oauth2/tokens/revoke";
+const REVOKE_PATHS = [REVOKE_PATH, "/oauth2/v1/tokens/revoke"];
 const DISCOVERY = /^\/\.well-known\/openid[-_](sandbox_)?configuration$/;
 
 export const qbOpen: NonNullable<AppDefinition["open"]> = {
   match(method, path) {
     if (method === "GET" && path === "/connect/oauth2") return true;
     if (method === "POST" && path === "/connect/oauth2/decision") return true;
-    if (method === "POST" && (path === TOKEN_PATH || path === REVOKE_PATH)) return true;
+    if (method === "POST" && (path === TOKEN_PATH || REVOKE_PATHS.includes(path))) return true;
     if (method === "GET" && DISCOVERY.test(path)) return true;
     return false;
   },
@@ -197,7 +199,7 @@ export function oauthRoutes(app: FakeApp) {
     return tokenError(lk, 400, "unsupported_grant_type", "QuickBooks supports authorization_code and refresh_token.", `QuickBooks turned down a token request: grant_type ${grant || "(none)"} is not supported`);
   });
 
-  app.post(REVOKE_PATH, async (c) => {
+  app.on("POST", REVOKE_PATHS, async (c) => {
     const lk = lkOf<QbState>(c);
     const s = st(lk);
     const body = await readBody(c);

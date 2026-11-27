@@ -6,7 +6,7 @@
  *   POST /oauth2/token                 code -> access token (+ refresh token when offline, + id token); refresh grant
  *   GET  /userinfo, /oauth2/v{1,2,3}/userinfo, /v1/userinfo
  *   GET  /oauth2/v3/certs              the sandbox's id-token signing key (RS256) as a JWKS
- *   POST /oauth2/revoke, GET /oauth2/v3/tokeninfo, GET /.well-known/openid-configuration
+ *   POST /revoke (and /oauth2/revoke), GET /tokeninfo (and /oauth2/v3/tokeninfo), GET /.well-known/openid-configuration
  *
  * Why this is written here and not taken from emulate's Google plugin: its OAuth signs id tokens with one key for the
  * whole process and an issuer that is the emulator's own address, issues a refresh token to everybody, expires tokens
@@ -41,9 +41,9 @@ export const googleOpen: NonNullable<AppDefinition["open"]> = {
     if (method === "GET" && (path === "/o/oauth2/v2/auth" || path === "/o/oauth2/auth")) return true;
     if (method === "POST" && (path === "/o/oauth2/v2/auth/decision" || path === "/o/oauth2/v2/auth/callback")) return true;
     if (method === "POST" && TOKEN_PATHS.has(path)) return true;
-    if (method === "POST" && path === "/oauth2/revoke") return true;
+    if (method === "POST" && (path === "/oauth2/revoke" || path === "/revoke")) return true;
     if (method === "GET" && /^\/oauth2\/v[13]\/certs$/.test(path)) return true;
-    if (method === "GET" && /^\/oauth2\/v[23]\/tokeninfo$/.test(path)) return true;
+    if (method === "GET" && /^(\/oauth2\/v[23])?\/tokeninfo$/.test(path)) return true;
     if (method === "GET" && path === "/.well-known/openid-configuration") return true;
     if ((method === "GET" || method === "POST") && USERINFO.test(path)) return true;
     if (method === "GET" && path.startsWith("/photo/")) return true;
@@ -66,7 +66,7 @@ export const googleOpen: NonNullable<AppDefinition["open"]> = {
       const hit = sandboxes.find((s) => s.secretKey === secret);
       if (hit) return hit.id;
     }
-    const fromToken = byToken(query.get("access_token")) ?? byToken(form.token) ?? byToken(form.access_token) ?? byToken(form.refresh_token);
+    const fromToken = byToken(query.get("access_token")) ?? byToken(query.get("token")) ?? byToken(form.token) ?? byToken(form.access_token) ?? byToken(form.refresh_token);
     if (fromToken) return fromToken;
     const jwt = query.get("id_token") ?? form.id_token;
     if (jwt) {
@@ -510,7 +510,7 @@ export function signinRoutes(app: FakeApp) {
       device_authorization_endpoint: `${a}/o/oauth2/device/code`,
       token_endpoint: `${a}/oauth2/token`,
       userinfo_endpoint: `${a}/v1/userinfo`,
-      revocation_endpoint: `${a}/oauth2/revoke`,
+      revocation_endpoint: `${a}/revoke`,
       jwks_uri: `${a}/oauth2/v3/certs`,
       response_types_supported: ["code"],
       response_modes_supported: ["query"],
@@ -544,12 +544,14 @@ export function signinRoutes(app: FakeApp) {
   };
   app.get("/oauth2/v3/tokeninfo", tokenInfo);
   app.get("/oauth2/v2/tokeninfo", tokenInfo);
+  app.get("/tokeninfo", tokenInfo); // oauth2.googleapis.com/tokeninfo
 
-  app.post("/oauth2/revoke", async (c) => {
+  // Google's address is oauth2.googleapis.com/revoke; it takes the token in the form body or the query string.
+  app.on("POST", ["/revoke", "/oauth2/revoke"], async (c) => {
     const lk = lkOf<GoogleState>(c);
     const s = st(lk);
     const body = (await readBody(c)) as Record<string, string>;
-    const token = body.token ?? "";
+    const token = body.token ?? c.req.query("token") ?? "";
     const acc = s.oauth.access[token];
     const ref = s.oauth.refresh[token];
     if (!acc && !ref) {

@@ -5,7 +5,7 @@
  *
  *   /v3/company/<company id>/companyinfo, preferences, query, batch
  *   /v3/company/<company id>/customer, item, account, invoice, payment   (+ invoice/<id>/send)
- *   /connect/oauth2, /oauth2/v1/tokens/bearer, /oauth2/v1/tokens/revoke, /.well-known/openid-configuration
+ *   /connect/oauth2, /oauth2/v1/tokens/bearer, /v2/oauth2/tokens/revoke (and /oauth2/v1/tokens/revoke), /.well-known/openid-configuration
  *
  * The company id (Connect shows it) is worked out from the public key, which is also the OAuth client id; the client
  * secret is the sandbox's secret key. A server-side app can skip OAuth and send the secret key as the Bearer token.
@@ -143,6 +143,7 @@ export default defineApp<QbState>({
   events: EVENTS,
   data,
   notes: [
+    "Revoke answers at Intuit's /v2/oauth2/tokens/revoke (what the discovery document names) and at the older /oauth2/v1/tokens/revoke.",
     "Point your client at <address>/quickbooks. The Client ID is the sandbox's public key, the Client secret is its secret key, and the Company ID is the 16 digits Connect shows (a different company ID in the URL answers 403).",
     "A server-side app can skip OAuth and send the secret key as the Bearer token. To try the sign-in flow instead, open /connect/oauth2 (a plainly labelled fake page, not Intuit's); tokens last one hour, refresh tokens rotate like Intuit's, and any refresh token your app already holds is accepted until it is revoked.",
     "Records carry SyncToken, MetaData in Pacific time, and domain QBO. Updating needs the current SyncToken (an old one answers Fault 5010, Stale Object Error); `sparse: true` changes only the fields sent. A customer is made inactive with Active: false, and queries leave inactive records out unless they ask for them.",

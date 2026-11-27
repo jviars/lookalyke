@@ -888,7 +888,7 @@ describe("QuickBooks: sign-in (OAuth 2.0)", () => {
       const body = (await r.json()) as any;
       expect(body.authorization_endpoint).toBe(`${srv.url}/quickbooks/connect/oauth2`);
       expect(body.token_endpoint).toBe(`${srv.url}/quickbooks/oauth2/v1/tokens/bearer`);
-      expect(body.revocation_endpoint).toBe(`${srv.url}/quickbooks/oauth2/v1/tokens/revoke`);
+      expect(body.revocation_endpoint).toBe(`${srv.url}/quickbooks/v2/oauth2/tokens/revoke`);
       expect(body.scopes_supported).toContain("com.intuit.quickbooks.accounting");
     }
     expect(sentences().some((s) => s === "Read QuickBooks' sign-in settings")).toBe(true);
@@ -1034,9 +1034,9 @@ describe("QuickBooks: sign-in (OAuth 2.0)", () => {
     }
   });
 
-  it("revoking a refresh token (a JSON body, as intuit-oauth sends it) ends it and the access tokens it made", async () => {
+  it("revoking a refresh token at Intuit's /v2/oauth2/tokens/revoke (a JSON body, as intuit-oauth sends it) ends it and the access tokens it made", async () => {
     const { tokens } = await connect(main());
-    const r = await fetch(`${srv.url}/quickbooks/oauth2/v1/tokens/revoke`, { method: "POST", headers: { authorization: basic(main()), "content-type": "application/json", accept: "application/json" }, body: JSON.stringify({ token: tokens.refresh_token }) });
+    const r = await fetch(`${srv.url}/quickbooks/v2/oauth2/tokens/revoke`, { method: "POST", headers: { authorization: basic(main()), "content-type": "application/json", accept: "application/json" }, body: JSON.stringify({ token: tokens.refresh_token }) });
     expect(r.status).toBe(200);
     expect(r.headers.get("intuit_tid")).toBeTruthy();
     const dead = await main().j(`${main().co}/companyinfo/${main().realm}`, { token: tokens.access_token });

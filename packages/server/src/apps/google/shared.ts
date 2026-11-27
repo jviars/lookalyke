@@ -17,7 +17,7 @@ export const PART_LABEL: Record<GooglePartId, string> = { signin: "Sign-in", cal
 
 /** Which part answers this path (relative to /google). */
 export function partOf(path: string): GooglePartId | undefined {
-  if (/^\/(o\/oauth2\/|oauth2\/|token$|userinfo$|v1\/userinfo$|photo\/|\.well-known\/openid-configuration$)/.test(path)) return "signin";
+  if (/^\/(o\/oauth2\/|oauth2\/|token$|revoke$|tokeninfo$|userinfo$|v1\/userinfo$|photo\/|\.well-known\/openid-configuration$)/.test(path)) return "signin";
   if (/^\/(calendar\/|discovery\/v1\/apis\/calendar\/)/.test(path)) return "calendar";
   if (/^\/(drive\/|upload\/drive\/|discovery\/v1\/apis\/drive\/)/.test(path)) return "drive";
   if (/^\/(gmail\/|upload\/gmail\/|discovery\/v1\/apis\/gmail\/)/.test(path)) return "gmail";

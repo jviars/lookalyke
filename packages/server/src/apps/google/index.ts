@@ -176,6 +176,7 @@ export default defineApp<GoogleState>({
     return { sentence: `Google ${PART_LABEL[part]} answered ${req.method} ${req.path}`, title: `${PART_LABEL[part]} request` };
   },
   notes: [
+    "Sign-in answers Google's own oauth2.googleapis.com paths too: POST /revoke (token in the form body or the query string) and GET /tokeninfo, next to /oauth2/revoke and /oauth2/v3/tokeninfo.",
     "Sign-in is Lookalyke's own page (plainly labelled, not Google's), not a copy of Google's. Any web address is accepted as the redirect address unless you list some in settings. Tokens last 3599 seconds; a refresh token is issued when the app asks for access_type=offline. Id tokens are signed RS256 with a key made for this sandbox (/oauth2/v3/certs) and name https://accounts.google.com as the issuer.",
     "The OAuth client is lookalyke-<12 hex>.apps.googleusercontent.com (shown in Connect) with the sandbox's secret key as the client secret. The public discovery and key documents answer for the main sandbox when no client_id is given.",
     "Calendar, Drive and Gmail share one test user per sign-in (the secret key on its own acts as the default user in settings). Sign-in tokens are limited to the scopes the person allowed; turn off checkScopes in settings to let any token call anything.",

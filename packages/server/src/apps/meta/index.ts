@@ -122,6 +122,7 @@ export default defineApp<MetaState>({
   },
 
   notes: [
+    "content_publishing_limit answers Meta's shape { data: [{ quota_usage, config: { quota_total, quota_duration } }] }; DELETE /{user-id}/permissions disconnects the app ({ success: true }) and ends its user and page tokens.",
     "Point your app at <address>/meta instead of graph.facebook.com (versions like /v19.0/ work; so does no version). The access token is the sandbox's secret key, sent as a Bearer token, ?access_token=, or an access_token form field.",
     "GET /me/accounts lists the pages Dana Reyes manages, each with its own page access_token. A page token can only act on its own page (code 200 otherwise). The secret key acts as Dana, and as the owning page for posting and commenting.",
     "Facebook Login: /dialog/oauth shows a page marked \u201cLookalyke \u00b7 fake Meta sign-in\u201d. client_id is the sandbox's public key; client_secret is the secret key (or the signing secret). Any web redirect_uri is accepted. Tokens: 2 hours (short-lived), 60 days after fb_exchange_token. Sign-in codes work once.",

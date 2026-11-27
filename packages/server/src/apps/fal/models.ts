@@ -347,7 +347,8 @@ export function runModel(lk: Lk<any>, endpoint: string, input: Record<string, un
       return done(family === "segment" ? { image: f, images: [f] } : { image: f }, [picture]);
     }
     case "sam3": {
-      const count = input.return_multiple_masks === true ? Math.max(1, Math.min(10, isInt(input.max_masks) ? input.max_masks : 3)) : 1;
+      // shortcut: fal's documented max_masks ceiling isn't recorded here, so up to 40 (what Crewtavo asks for); use fal's figure once known.
+      const count = input.return_multiple_masks === true ? Math.max(1, Math.min(40, isInt(input.max_masks) ? input.max_masks : 3)) : 1;
       const masks = Array.from({ length: count }, (_, i) => file("m", i));
       const scores = masks.map((_, i) => Math.round((0.97 - i * 0.06) * 1000) / 1000);
       const boxes = masks.map((_, i) => [0.5 - i * 0.05, 0.5, 0.3, 0.25]);

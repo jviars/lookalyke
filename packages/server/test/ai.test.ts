@@ -17,6 +17,16 @@ afterAll(() => srv.stop());
 const rows = (appId: string) => srv.core.activity(srv.sandbox.id, { appId });
 
 describe("OpenAI and Anthropic through emulate's AI engine", () => {
+  it("each lists its own models: no Claude model in OpenAI's list, and Anthropic answers models.retrieve", async () => {
+    await anthropic.messages.create({ model: "claude-opus-5-5", max_tokens: 8, messages: [{ role: "user", content: "hi" }] });
+    const ids = (await openai.models.list()).data.map((m) => m.id);
+    expect(ids).toContain("gpt-6.1-sol");
+    expect(ids.some((id) => id.startsWith("claude"))).toBe(false);
+    expect(await anthropic.models.retrieve("claude-opus-5-5")).toMatchObject({ type: "model", id: "claude-opus-5-5", display_name: "Claude Opus 5.5" });
+    expect((await anthropic.models.list()).data.map((m) => m.id)).toContain("claude-opus-5-5");
+    await expect(anthropic.models.retrieve("gpt-6.1-sol")).rejects.toBeInstanceOf(Anthropic.NotFoundError);
+  });
+
   it("the OpenAI SDK gets a chat completion and Activity says so in plain words", async () => {
     const r = await openai.chat.completions.create({ model: "gpt-x", messages: [{ role: "user", content: "hello there" }] });
     expect(r.choices[0]!.message.content).toBeTruthy();

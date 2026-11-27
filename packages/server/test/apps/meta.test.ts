@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import http from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { mintToken } from "../../src/apps/meta/state.js";
 import type { RunningServer } from "../../src/index.js";
 import { receiver, startTestServer, waitFor } from "../helpers.js";
 
@@ -46,6 +47,16 @@ beforeAll(async () => {
 afterAll(() => srv.stop());
 
 describe("access tokens and Graph's error shape", () => {
+  it("DELETE /{user-id}/permissions answers { success: true } and the person's tokens stop working", async () => {
+    const saved = srv.core.withLk(srv.sandbox.id, "meta", (lk) => ({ ...lk.state.tokens }));
+    const userTok = srv.core.withLk(srv.sandbox.id, "meta", (lk) => mintToken(lk as any, "user")) as string;
+    expect((await g("/v19.0/me", { token: userTok })).status).toBe(200);
+    const userId = (await j(await g("/v19.0/me"))).id;
+    expect(await j(await g(`/v19.0/${userId}/permissions`, { method: "DELETE" }))).toEqual({ success: true });
+    expect((await j(await g("/v19.0/me", { token: userTok }))).error.code).toBe(190);
+    srv.core.withLk(srv.sandbox.id, "meta", (lk) => void (lk.state.tokens = saved)); // the other tests use the seeded tokens
+  });
+
   it("answers a missing token the way Graph does (HTTP 400, code 2500 on /me, 104 elsewhere)", async () => {
     const me = await fetch(`${base()}/v19.0/me`);
     expect(me.status).toBe(400);
@@ -371,7 +382,7 @@ describe("Instagram content publishing", () => {
     const unknown = await g(`/v19.0/${IG}/media_publish`, { method: "POST", json: { creation_id: "17900000000000000" } });
     expect((await j(unknown)).error).toMatchObject({ code: 100, error_subcode: 2207006 });
     const lim = await j(await g(`/v19.0/${IG}/content_publishing_limit`));
-    expect(lim.data[0]).toMatchObject({ quota_usage: 1, config: { quota_value: 100, quota_duration: 86400 } });
+    expect(lim.data[0]).toMatchObject({ quota_usage: 1, config: { quota_total: 100, quota_duration: 86400 } });
     srv.core.withLk(srv.sandbox.id, "meta", (lk) => void (lk.state.publishes = Array.from({ length: 100 }, () => lk.now())));
     const box = (await j(await g(`/v19.0/${IG}/media`, { method: "POST", json: { image_url: "https://maplecrew.example/x.jpg" } }))).id;
     const over = await g(`/v19.0/${IG}/media_publish`, { method: "POST", json: { creation_id: box } });

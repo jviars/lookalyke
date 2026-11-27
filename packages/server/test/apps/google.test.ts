@@ -204,6 +204,15 @@ describe("Google Sign-in", () => {
     expect((await fetch(`${base()}/userinfo`, { headers: { authorization: `Bearer ${t.access_token}` } })).status).toBe(401);
   });
 
+  it("answers Google's own /tokeninfo and /revoke, with the token in the query string as Crewtavo sends it", async () => {
+    const t = await signIn({ scope: "openid email" });
+    const info = await jsonOf(await fetch(`${base()}/tokeninfo?access_token=${encodeURIComponent(t.access_token)}`));
+    expect(info).toMatchObject({ aud: CLIENT(), azp: CLIENT() });
+    const gone = await fetch(`${base()}/revoke?${new URLSearchParams({ token: t.refresh_token ?? t.access_token })}`, { method: "POST" });
+    expect(gone.status).toBe(200);
+    expect((await fetch(`${base()}/userinfo`, { headers: { authorization: `Bearer ${t.access_token}` } })).status).toBe(401);
+  });
+
   it("serves the discovery document, naming Google as the issuer and pointing at this sandbox", async () => {
     const d = await jsonOf(await fetch(`${base()}/.well-known/openid-configuration`));
     expect(d.issuer).toBe("https://accounts.google.com");
@@ -1051,6 +1060,8 @@ describe("Google as one app made of six parts", () => {
       "/oauth2/v2/userinfo": "signin",
       "/oauth2/v3/certs": "signin",
       "/oauth2/revoke": "signin",
+      "/revoke": "signin",
+      "/tokeninfo": "signin",
       "/.well-known/openid-configuration": "signin",
       "/calendar/v3/calendars/primary/events": "calendar",
       "/drive/v3/files": "drive",

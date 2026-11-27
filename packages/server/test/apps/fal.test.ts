@@ -184,6 +184,8 @@ describe("fal: running a model directly (fal.run)", () => {
     expect(pngSize(mask)).toEqual({ w: 1024, h: 768 });
     // SAM 3: the preview image, the masks, and per-mask metadata; scores and boxes only when asked for
     const sam3 = await run("fal-ai/sam-3/image", { image_url: "https://example.com/roof.jpg", prompt: "roof", return_multiple_masks: true, max_masks: 3, include_scores: true });
+    const many = await run("fal-ai/sam-3/image", { image_url: "https://example.com/roof.jpg", prompt: "stall", return_multiple_masks: true, max_masks: 40 });
+    expect(many.body.masks).toHaveLength(40); // Crewtavo asks for up to 40
     expect(sam3.body.masks).toHaveLength(3);
     expect(sam3.body.image).toEqual(sam3.body.masks[0]);
     expect(sam3.body.scores).toHaveLength(3);

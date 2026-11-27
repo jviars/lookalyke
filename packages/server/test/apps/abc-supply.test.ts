@@ -603,3 +603,30 @@ describe("secrets", () => {
     expect(state).not.toContain(KEY);
   });
 });
+
+describe("the calls Crewtavo's client makes", () => {
+  it("searches accounts and items, lists the usual items, and sends a picture", async () => {
+    const accts = await j(await call("/api/account/v1/search/accounts", { method: "POST", json: { filters: [{ key: "accountType", condition: "equals", values: ["Ship-To"] }], pagination: { itemsPerPage: 100, pageNumber: 1 } } }));
+    expect(accts.shipTos[0]).toMatchObject({ number: "7654321-001", status: "Active", billTo: { number: "7654321" }, branches: expect.arrayContaining([expect.objectContaining({ number: "1124", homeBranch: true })]) });
+    const search = (filters: unknown[]) => call("/api/product/v1/search/items", { method: "POST", json: { filters, pagination: { itemsPerPage: 30, pageNumber: 1 } } }).then(j);
+    const at = { key: "branchNumber", condition: "equals", values: ["1124"], joinCondition: null };
+    const found = await search([{ key: "itemDescription", condition: "contains", values: ["Architectural shingles"], joinCondition: "and" }, at]);
+    expect(found.items.length).toBe(3);
+    expect(found.items[0]).toMatchObject({ itemNumber: "RF-30-CHAR", itemDescription: "Architectural shingles, 30-year, Charcoal", familyId: "RF-30", supplierName: "Ridgeline Roofing Products", status: "Active", color: { name: "Charcoal" } });
+    expect(found.items[0].uoms[0]).toEqual({ code: "BDL", name: "Bundle", description: "Stocking" });
+    expect((await search([{ key: "productFamilyId", condition: "equals", values: ["RF-30"] }, at])).items).toHaveLength(3);
+    expect((await search([{ key: "itemNumber", condition: "equals", values: ["RF-UL-SYN", "RF-IW-36"] }, at])).items).toHaveLength(2);
+    // Lima doesn't carry the Slate designer shingle
+    expect((await search([{ key: "itemNumber", condition: "equals", values: ["RF-50-SLATE"] }, { ...at, values: ["1160"] }])).items).toHaveLength(0);
+    const freq = await j(await call("/api/product/v1/items/7654321/frequents?itemsPerPage=50&pageNumber=1&branchNumber=1124"));
+    expect(freq.items[0]).toMatchObject({ itemNumber: "RF-30-CHAR", uom: "BDL - BUNDLE", isAvailableForBranch: true });
+    expect(freq.items[0].count).toBeGreaterThanOrEqual(2);
+    const recent = await j(await call("/api/product/v1/items/7654321/recents?itemsPerPage=50&pageNumber=1&branchNumber=1124"));
+    expect(recent.items.every((i: any) => i.count < 2)).toBe(true);
+    expect((await call("/api/product/v1/items/0000000/frequents")).status).toBe(404);
+    const pic = await call(`/api/product/v1/items/${found.items[0].images[0].assetId}/images`);
+    expect(pic.status).toBe(200);
+    expect(pic.headers.get("content-type")).toBe("image/png");
+    expect((await call("/api/product/v1/items/nope/images")).status).toBe(404);
+  });
+});

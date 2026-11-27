@@ -7,6 +7,7 @@
  *   POST /{page-id}/feed|photos          a post, a photo
  *   GET/POST /{post-id}/comments         and on a comment (a reply)
  *   POST /{id}                           change a post or comment's message
+ *   DELETE /{user-id}/permissions        disconnect the app -> { success: true }
  *   DELETE /{id}                         delete a post, photo or comment -> { success: true }
  *
  * All of it is also reachable under /v19.0/ (any /vNN.N/). Instagram is in instagram.ts, sign-in in oauth.ts.
@@ -147,7 +148,7 @@ async function getEdge(c: FakeContext): Promise<Response> {
   if (ref.type === "ig_user" && edge === "content_publishing_limit") {
     const used = st.publishes.filter((t) => lk.now() - t < 24 * 3600_000).length;
     say(lk, { sentence: `Checked the Instagram publishing limit (${used} of 100 used)`, title: "Check publishing limit" });
-    return reply(c, { data: [{ quota_usage: used, config: { quota_value: 100, quota_duration: 86400 } }] });
+    return reply(c, { data: [{ quota_usage: used, config: { quota_total: 100, quota_duration: 86400 } }] });
   }
 
   const items = edgeItems(st, ref, edge);
@@ -284,6 +285,16 @@ async function postNode(c: FakeContext): Promise<Response> {
   return reply(c, { success: true });
 }
 
+/** DELETE /{user-id}/permissions: the person disconnects the app; every user and page token it holds stops working. */
+function deletePermissions(c: FakeContext): Response {
+  const lk = lkOf<MetaState>(c);
+  const ref = refFor(lk, actorOf(c), c.req.param("id")!);
+  if (!ref || ref.type !== "user") return unsupported("delete", c.req.param("id")!, versionFrom(c));
+  for (const [k, t] of Object.entries(lk.state.tokens)) if (t.kind !== "app") delete lk.state.tokens[k];
+  say(lk, { sentence: `${lk.state.user.name} disconnected the app (permissions removed)`, title: "Remove permissions" });
+  return reply(c, { success: true });
+}
+
 function deleteNode(c: FakeContext): Response {
   const lk = lkOf<MetaState>(c);
   const st = lk.state;
@@ -327,5 +338,6 @@ export function mountGraph(app: FakeApp, prefix: string) {
   app.get(`${prefix}/:id/:edge`, getEdge);
   app.get(`${prefix}/:id`, getNode);
   app.post(`${prefix}/:id`, postNode);
+  app.delete(`${prefix}/:id/permissions`, deletePermissions);
   app.delete(`${prefix}/:id`, deleteNode);
 }
