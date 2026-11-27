@@ -178,7 +178,7 @@ unknown key is 401), are outside `/_lookalyke/api`, and answer only to the copy'
 
 | Route | Body -> answer |
 |---|---|
-| `GET /_lookalyke/relay` | Server-Sent Events. Optional header `x-lookalyke-machine: <name>` (what the dashboard shows, 80 characters at most). `retry: 3000`, then `hello` `{ sandbox, listener, pingMs }`, then a `delivery` `{ id, url, method: "POST", headers, body }` for each webhook to send (the headers carry the signature, exactly as Lookalyke would send them; post the body byte for byte), and a `: ping` comment every `pingMs` (20 s; `LOOKALYKE_SSE_PING_MS`). Rotating the sandbox's keys or deleting it closes the stream. |
+| `GET /_lookalyke/relay` | Server-Sent Events. Optional header `x-lookalyke-machine: <name>` (what the dashboard shows, 80 characters at most). `retry: 3000`, then `hello` `{ sandbox, listener, pingMs }`, then a `delivery` `{ id, app, event, url, method: "POST", headers, body }` for each webhook to send (the headers carry the signature, exactly as Lookalyke would send them; post the body byte for byte), and a `: ping` comment every `pingMs` (20 s; `LOOKALYKE_SSE_PING_MS`). Rotating the sandbox's keys or deleting it closes the stream. |
 | `POST /_lookalyke/relay/result` | `{ id, status: 100..599 \| null, body?: string, tookMs: number, error?: string }` (`status: null` when the app couldn't be reached; `error` says why) -> `{ ok: true }`. 404 when that delivery isn't out with a listener of this sandbox (another sandbox's, or past the 30 s it has to report); 400 for a malformed body. |
 
 Any listener of the sandbox may take a delivery (the least busy one); several may be connected. Each try through a listener

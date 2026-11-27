@@ -5,6 +5,7 @@ import { Client, CliError, DEFAULT_URL } from "./client.js";
 import { CLIENT_COMMANDS } from "./commands.js";
 import { helpText } from "./help.js";
 import { dataDirOf, processIo, type Io } from "./io.js";
+import { runListen } from "./listen.js";
 import { runStart } from "./start.js";
 
 /** Runs one command line and returns the exit code: 0 done, 1 it didn't work, 2 typed wrong. */
@@ -47,6 +48,7 @@ async function dispatch(p: Parsed, io: Io): Promise<number> {
     return runStart(p, io);
   }
   if (p.command === "reset-password") return resetPasswordCommand(p, io);
+  if (p.command === "listen") return runListen(p, io);
 
   const run = CLIENT_COMMANDS[p.command];
   if (!run) throw new UsageError(`"${p.command}" isn't a command.`);

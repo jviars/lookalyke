@@ -4,7 +4,8 @@ import { parseArgs } from "node:util";
 /** A mistake in how the command was typed. Exit code 2. */
 export class UsageError extends Error {}
 
-type OptionDef = { type: "string" | "boolean"; short?: string };
+/** `multiple`: may be given more than once; the values are joined with commas (read them with splitList). */
+type OptionDef = { type: "string" | "boolean"; short?: string; multiple?: boolean };
 
 /** Flags every command understands (and the only ones `trigger` keeps for itself: the rest become the trigger's params). */
 const COMMON: Record<string, OptionDef> = {
@@ -41,9 +42,13 @@ const OPTIONS: Record<string, OptionDef> = {
   from: { type: "string" },
   name: { type: "string" },
   password: { type: "string" },
+  // listen
+  key: { type: "string" },
+  "forward-to": { type: "string" },
+  "allow-host": { type: "string", multiple: true },
 };
 
-export const COMMANDS = ["start", "apps", "keys", "env", "sandbox", "trigger", "text", "break", "reset", "seed", "activity", "status", "reset-password", "version", "help"] as const;
+export const COMMANDS = ["start", "listen", "apps", "keys", "env", "sandbox", "trigger", "text", "break", "reset", "seed", "activity", "status", "reset-password", "version", "help"] as const;
 export type CommandName = (typeof COMMANDS)[number];
 
 export interface Parsed {
@@ -97,7 +102,8 @@ function scan(argv: string[], options: Record<string, OptionDef>, collectParams 
         flags[t.name] = true;
       } else {
         if (typeof t.value !== "string") throw new UsageError(`--${t.name} needs a value.`);
-        flags[t.name] = t.value;
+        const before = flags[t.name];
+        flags[t.name] = def.multiple && typeof before === "string" ? `${before},${t.value}` : t.value;
       }
       continue;
     }

@@ -26,6 +26,17 @@ export const HELP: Record<CommandName, Entry> = {
       "--quiet                      print nothing",
     ],
   },
+  listen: {
+    usage: ["lookalyke listen --url <hosted address> --key <secret key> [--forward-to http://localhost:PORT] [--allow-host <host>]"],
+    summary: "Carry a hosted Lookalyke's webhooks to your app on this machine, with no tunnel. Runs until Ctrl-C.",
+    more: [
+      "--url <address>          the hosted Lookalyke (env LOOKALYKE_URL)",
+      "--key <secret key>       the sandbox's secret key, from Connect (env LOOKALYKE_KEY)",
+      "--forward-to <address>   send every webhook to this address instead of the one it was set to (path kept)",
+      "--allow-host <host>      also send to this host (host or host:port); may be repeated. Without it, only",
+      "                         this machine's own addresses (localhost, 127.0.0.1, ::1) are sent to.",
+    ],
+  },
   status: { usage: ["lookalyke status"], summary: "Is it running, at what address, and which apps are on." },
   apps: { usage: ["lookalyke apps", "lookalyke apps on|off <app...>"], summary: "List the apps, or turn some on or off." },
   keys: { usage: ["lookalyke keys"], summary: "Print the sandbox's secret and public keys." },
@@ -64,12 +75,12 @@ export const HELP: Record<CommandName, Entry> = {
   help: { usage: ["lookalyke help [command]"], summary: "This text." },
 };
 
-const ORDER: CommandName[] = ["start", "status", "apps", "keys", "env", "sandbox", "trigger", "text", "break", "reset", "seed", "activity", "reset-password", "version", "help"];
+const ORDER: CommandName[] = ["start", "listen", "status", "apps", "keys", "env", "sandbox", "trigger", "text", "break", "reset", "seed", "activity", "reset-password", "version", "help"];
 
 export function helpText(command?: CommandName): string {
   if (command) {
     const h = HELP[command];
-    return [h.summary, "", ...h.usage.map((u) => `  ${u}`), ...(h.more ? ["", ...h.more.map((m) => `  ${m}`)] : []), ...(command === "start" || command === "reset-password" || command === "version" || command === "help" ? [] : ["", COMMON])].join("\n");
+    return [h.summary, "", ...h.usage.map((u) => `  ${u}`), ...(h.more ? ["", ...h.more.map((m) => `  ${m}`)] : []), ...(command === "start" || command === "listen" || command === "reset-password" || command === "version" || command === "help" ? [] : ["", COMMON])].join("\n");
   }
   return [
     "Lookalyke: stand-ins for the services your app talks to.",

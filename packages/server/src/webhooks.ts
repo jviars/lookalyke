@@ -139,7 +139,7 @@ export class WebhookEngine {
       let out: RelayOutcome;
       let via: string | null = null;
       if (verdict.relay) {
-        const sent = this.deps.relay.send(d.sandboxId, { id: d.id, url: d.url, method: "POST", headers, body: d.payload });
+        const sent = this.deps.relay.send(d.sandboxId, { id: d.id, app: d.appId, event: d.event, url: d.url, method: "POST", headers, body: d.payload });
         const r = sent && (await sent);
         // No listener, or it went away mid-way: wait for one, without using a try.
         if (!r || "dropped" in r) {

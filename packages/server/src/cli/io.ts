@@ -11,6 +11,8 @@ export interface Io {
   /** Width to fit tables into. */
   columns: number;
   fetch?: typeof fetch;
+  /** Stops a command that runs until Ctrl-C (listen). Without it, Ctrl-C does. */
+  signal?: AbortSignal;
 }
 
 export function processIo(): Io {

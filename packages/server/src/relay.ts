@@ -9,6 +9,9 @@ import { makeId } from "./ids.js";
 
 export interface RelayRequest {
   id: string;
+  /** For the listener's printout: "quo message.delivered". */
+  app: string;
+  event: string;
   url: string;
   method: "POST";
   headers: Record<string, string>;
