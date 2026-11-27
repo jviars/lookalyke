@@ -192,6 +192,8 @@ export class WebhookEngine {
   async resend(id: string): Promise<DeliveryRow | null> {
     const d = this.deps.store.getDelivery(id);
     if (!d) return null;
+    // A retry already on its way would make this try a no-op: let it land first.
+    while (this.inFlight.has(id)) await new Promise((r) => setTimeout(r, 20));
     this.deps.store.updateDelivery(id, { state: "pending", attempts: 0, nextAt: null, error: null });
     await this.attempt(id);
     return this.deps.store.getDelivery(id);

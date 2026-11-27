@@ -322,7 +322,7 @@ describe("the customer's phone", () => {
     srv.core.store.setWebhookTarget(srv.sandbox.id, "twilio", `${rx.url}/photo`);
     try {
       await reply(phoneAt(DANA).id, { attachment: { name: "gate.jpg", size: "1.2 MB" } });
-      const hit = await waitFor(() => rx.hits.find((h) => h.url === "/photo"), 4000);
+      const hit = await waitFor(() => rx.hits.find((h) => h.url === "/photo" && /NumMedia=1/.test(h.body)), 4000);
       const p = fields(hit.body);
       expect(p).toMatchObject({ NumMedia: "1", Body: "", MediaContentType0: "image/jpeg" });
       expect(p.MessageSid).toMatch(/^MM[0-9a-f]{32}$/);
