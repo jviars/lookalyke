@@ -418,7 +418,7 @@ export const CATALOG: AppDef[] = [
     connect: {
       fields: [
         F.address("Your app sends ABC Supply calls here"),
-        F.secretKey("API key", "ABC_SUPPLY_API_KEY"),
+        F.text("client-id", "Client ID", { env: "ABC_SUPPLY_CLIENT_ID", hint: "Any value works", value: (s) => s.sandbox.publicKey }), F.secretKey("Client secret", "ABC_SUPPLY_CLIENT_SECRET"),
       ],
       tryIt: (s) => `curl ${s.appUrl}/api/product/v1/items/RF-30-CHAR \\\n  -H "Authorization: Bearer ${s.sandbox.secretKey}"`,
     },

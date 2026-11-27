@@ -204,6 +204,17 @@ describe("Google Sign-in", () => {
     expect((await fetch(`${base()}/userinfo`, { headers: { authorization: `Bearer ${t.access_token}` } })).status).toBe(401);
   });
 
+  it("needs no key on /revoke and /tokeninfo, and answers a token it doesn't know as Google does", async () => {
+    const revoke = await fetch(`${base()}/revoke?${new URLSearchParams({ token: "1//0gNotOneOfOurs" })}`, { method: "POST" });
+    expect(revoke.status).toBe(400);
+    expect(await jsonOf(revoke)).toEqual({ error: "invalid_token", error_description: "Token expired or revoked" });
+    const info = await fetch(`${base()}/tokeninfo?access_token=ya29.NotOneOfOurs`);
+    expect(info.status).toBe(400);
+    expect(await jsonOf(info)).toEqual({ error: "invalid_token", error_description: "Invalid Value" });
+    const stale = await fetch(`${base()}/oauth2/v3/tokeninfo?access_token=ya29.lkt_main_NotARealTokenAtAll1234567890`);
+    expect(await jsonOf(stale)).toEqual({ error: "invalid_token", error_description: "Invalid Value" });
+  });
+
   it("answers Google's own /tokeninfo and /revoke, with the token in the query string as Crewtavo sends it", async () => {
     const t = await signIn({ scope: "openid email" });
     const info = await jsonOf(await fetch(`${base()}/tokeninfo?access_token=${encodeURIComponent(t.access_token)}`));

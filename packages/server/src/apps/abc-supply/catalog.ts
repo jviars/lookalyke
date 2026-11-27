@@ -7,31 +7,24 @@
  *   GET  /api/location/v1/branches/:branchNumber
  *   POST /api/pricing/v2/prices                      price a list of items for a branch
  *
- * ABC Supply's partner API is not public, so these shapes are modelled from what is known of it and from how the
- * dashboard uses it; the notes say so.
+ * Items and prices follow Crewtavo's client (apps/api/src/integrations/abcSupply.ts), which works against ABC's real API;
+ * branches are modelled.
  */
 import { json, lkOf, type FakeApp, type FakeContext } from "../../define-app.js";
 import { BRANCHES, FAMILIES, ITEMS, MAIN_BRANCH, availabilityStatus, findBranch, findItem, nearest, priceFor, stockAt, type Branch, type Item } from "./data.js";
 import { need } from "./oauth.js";
+import { familyId, rawItem } from "./search.js";
 import type { AbcState } from "./state.js";
 import { abcError, isObj, jsonBody, paged, plural, Problems, str, say } from "./util.js";
 
 export const indexOf = (st: AbcState, itemNumber: string) => st.priceIndex[itemNumber] ?? 1;
 
-const uomJson = (item: Item) => item.uoms.map((u) => ({ code: u.code, description: u.description, conversion: { quantity: u.per, uom: item.baseUom } }));
-
-/** An item as the Product API shows it. `branch` limits branchAvailability to one branch; with none, all of them. */
+/** An item as the Product API shows it, in ABC's names. `branch` limits branchAvailability to one branch; with none, all of them. */
 export function formatItem(st: AbcState, item: Item, branch?: Branch | null, withAvailability = true) {
   const main = stockAt(item, branch ?? MAIN_BRANCH);
   const out: Record<string, unknown> = {
-    itemNumber: item.itemNumber,
-    description: item.description,
-    family: item.family,
-    manufacturer: item.manufacturer,
-    color: item.color,
-    status: "Active",
+    ...rawItem(item),
     uom: item.baseUom,
-    uoms: uomJson(item),
     unitPrice: priceFor(item, branch ?? MAIN_BRANCH, item.baseUom, indexOf(st, item.itemNumber)),
     available: main ?? 0,
   };
@@ -95,7 +88,8 @@ function getItem(c: FakeContext): Response {
     branch = b;
   }
   say(lk, { sentence: `Looked up item ${item.itemNumber}: ${item.description}${branch ? ` at the ${branch.name} branch` : ""}`, title: `Look up ${item.itemNumber}` });
-  return json(formatItem(lk.state, item, branch));
+  const familyItems = ITEMS.filter((x) => familyId(x) === familyId(item)).map((x) => ({ itemNumber: x.itemNumber, itemDescription: x.description, color: x.color ? { name: x.color } : null }));
+  return json({ ...formatItem(lk.state, item, branch), familyItems });
 }
 
 function listItems(c: FakeContext): Response {
@@ -172,7 +166,7 @@ async function postPrices(c: FakeContext): Promise<Response> {
     const uom = str(line.uom).toUpperCase();
     const quantity = Number(line.quantity);
     const base = { id, itemNumber, quantity: Number.isFinite(quantity) ? quantity : null, uom: uom || null };
-    const na = (message: string) => ({ ...base, unitPrice: null, extendedPrice: null, status: "NotAvailable", message });
+    const na = (message: string) => ({ ...base, unitPrice: null, extendedPrice: null, status: { code: "Error", message } });
     if (!itemNumber) return na("itemNumber is required");
     if (!Number.isFinite(quantity) || quantity <= 0) return na("quantity must be greater than 0");
     const item = findItem(itemNumber);
@@ -181,15 +175,15 @@ async function postPrices(c: FakeContext): Promise<Response> {
     if (stockAt(item, branch) === null) return na(`Item ${item.itemNumber} is not stocked at the ${branch.name} branch`);
     const unit = priceFor(item, branch, uom, indexOf(lk.state, item.itemNumber));
     if (unit === null) return na(`Unit of measure ${uom} is not available for ${item.itemNumber}. Use ${item.uoms.map((u) => u.code).join(", ")}.`);
-    return { ...base, itemNumber: item.itemNumber, uom, unitPrice: unit, extendedPrice: Math.round(unit * quantity * 100) / 100, status: "Valid" };
+    return { ...base, itemNumber: item.itemNumber, uom, unitPrice: unit, extendedPrice: Math.round(unit * quantity * 100) / 100, status: { code: "OK", message: "Priced Successfully" } };
   });
-  const ok = out.filter((l) => l.status === "Valid").length;
+  const ok = out.filter((l) => l.status.code === "OK").length;
   const one = out.length === 1 ? out[0]! : null;
   say(lk, {
     sentence: one ? `Looked up price for ${one.itemNumber || "an item"} at ${branch.name} branch` : `Looked up prices for ${plural(out.length, "item")} at ${branch.name} branch${ok < out.length ? ` (${out.length - ok} not available)` : ""}`,
     title: one ? `Price ${one.itemNumber}` : "Look up prices",
   });
-  const res: Record<string, unknown> = { requestId: typeof body.requestId === "string" ? body.requestId : null, accountNumber: str(body.accountNumber) || "7654321", branchNumber: branch.number, priceDate: new Date(lk.now()).toISOString().slice(0, 10), lines: out };
+  const res: Record<string, unknown> = { requestId: typeof body.requestId === "string" ? body.requestId : null, shipToNumber: str(body.shipToNumber) || null, branchNumber: branch.number, priceDate: new Date(lk.now()).toISOString().slice(0, 10), lines: out };
   return json(res);
 }
 

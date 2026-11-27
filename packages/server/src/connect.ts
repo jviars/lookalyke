@@ -176,7 +176,7 @@ const CONNECT: Record<string, ConnectDef> = {
     tryIt: (s) => `curl ${s.appUrl}/v1/addresses \\\n  -u ${s.sandbox.secretKey}:`,
   },
   "abc-supply": {
-    fields: [F.address("Your app sends ABC Supply calls here"), F.secretKey("API key", "ABC_SUPPLY_API_KEY")],
+    fields: [F.address("Your app sends ABC Supply calls here"), F.text("client-id", "Client ID", { env: "ABC_SUPPLY_CLIENT_ID", hint: "Any value works", value: (s) => s.sandbox.publicKey }), F.secretKey("Client secret", "ABC_SUPPLY_CLIENT_SECRET")],
     tryIt: bearer("/api/product/v1/items/RF-30-CHAR"),
   },
   linear: {

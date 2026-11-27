@@ -152,12 +152,13 @@ describe("products", () => {
   it("GET /items/RF-30-CHAR: units with their conversions, price, stock at every branch", async () => {
     const r = await call("/api/product/v1/items/RF-30-CHAR");
     const item = await j(r);
-    expect(item).toMatchObject({ itemNumber: "RF-30-CHAR", description: "Architectural shingles, 30-year, Charcoal", family: "Shingles", color: "Charcoal", status: "Active", uom: "BDL", unitPrice: 38.5, available: 240 });
+    expect(item).toMatchObject({ itemNumber: "RF-30-CHAR", itemDescription: "Architectural shingles, 30-year, Charcoal", supplierName: "Ridgeline Roofing Products", hierarchy: { productGroup: { name: "Roofing", category: { name: "Shingles" } } }, color: { name: "Charcoal" }, status: "Active", uom: "BDL", unitPrice: 38.5, available: 240 });
     expect(item.uoms).toEqual([
-      { code: "BDL", description: "Bundle", conversion: { quantity: 1, uom: "BDL" } },
-      { code: "SQ", description: "Square (100 sq ft)", conversion: { quantity: 3, uom: "BDL" } },
-      { code: "PLT", description: "Pallet", conversion: { quantity: 42, uom: "BDL" } },
+      { code: "BDL", name: "Bundle", description: "Stocking", conversion: { quantity: 1, uom: "BDL" } },
+      { code: "SQ", name: "Square (100 sq ft)", description: "Estimate", conversion: { quantity: 3, uom: "BDL" } },
+      { code: "PLT", name: "Pallet", description: "Estimate", conversion: { quantity: 42, uom: "BDL" } },
     ]);
+    expect(item.description).toBeUndefined();
     expect(item.branchAvailability).toHaveLength(6);
     expect(item.branchAvailability[0]).toEqual({ branchNumber: "1124", branchName: "Springfield", uom: "BDL", available: 240, status: "InStock" });
     // (rows made while the clock was moved sort ahead of the rest, so pick the successful read)
@@ -240,11 +241,11 @@ describe("pricing", () => {
   const price = (body: Record<string, unknown>) => call("/api/pricing/v2/prices", { method: "POST", json: body });
 
   it("prices a line for a branch, per unit of measure, and says so in plain words", async () => {
-    const r = await price({ requestId: "req-1", branchNumber: "1124", lines: [{ id: "a", itemNumber: "RF-30-CHAR", quantity: 12, uom: "BDL" }] });
+    const r = await price({ requestId: "req-1", shipToNumber: "7654321-001", branchNumber: "1124", lines: [{ id: "a", itemNumber: "RF-30-CHAR", quantity: 12, uom: "BDL" }] });
     expect(r.status).toBe(200);
     const body = await j(r);
-    expect(body).toMatchObject({ requestId: "req-1", branchNumber: "1124", accountNumber: "7654321" });
-    expect(body.lines).toEqual([{ id: "a", itemNumber: "RF-30-CHAR", quantity: 12, uom: "BDL", unitPrice: 38.5, extendedPrice: 462, status: "Valid" }]);
+    expect(body).toMatchObject({ requestId: "req-1", branchNumber: "1124", shipToNumber: "7654321-001" });
+    expect(body.lines).toEqual([{ id: "a", itemNumber: "RF-30-CHAR", quantity: 12, uom: "BDL", unitPrice: 38.5, extendedPrice: 462, status: { code: "OK", message: "Priced Successfully" } }]);
     expect(rows().find((x) => x.method === "POST" && x.path === "/api/pricing/v2/prices")!.sentence).toBe("Looked up price for RF-30-CHAR at Springfield branch");
   });
 
@@ -261,7 +262,7 @@ describe("pricing", () => {
     expect(lima.lines[0].unitPrice).toBe(38.12);
   });
 
-  it("a line that can't be priced is NotAvailable with a reason, and the rest are still answered", async () => {
+  it("a line that can't be priced is an Error with a reason, and the rest are still answered", async () => {
     const body = await j(
       await price({
         branchNumber: "1160",
@@ -274,11 +275,11 @@ describe("pricing", () => {
         ],
       }),
     );
-    expect(body.lines.map((l: any) => l.status)).toEqual(["Valid", "NotAvailable", "NotAvailable", "NotAvailable", "NotAvailable"]);
-    expect(body.lines[1]).toMatchObject({ unitPrice: null, extendedPrice: null, message: "Item RF-NOPE was not found" });
-    expect(body.lines[2].message).toBe("Unit of measure ROLL is not available for RF-30-CHAR. Use BDL, SQ, PLT.");
-    expect(body.lines[3].message).toBe("Item RF-50-SLATE is not stocked at the Lima branch");
-    expect(body.lines[4].message).toBe("quantity must be greater than 0");
+    expect(body.lines.map((l: any) => l.status.code)).toEqual(["OK", "Error", "Error", "Error", "Error"]);
+    expect(body.lines[1]).toMatchObject({ unitPrice: null, extendedPrice: null, status: { message: "Item RF-NOPE was not found" } });
+    expect(body.lines[2].status.message).toBe("Unit of measure ROLL is not available for RF-30-CHAR. Use BDL, SQ, PLT.");
+    expect(body.lines[3].status.message).toBe("Item RF-50-SLATE is not stocked at the Lima branch");
+    expect(body.lines[4].status.message).toBe("quantity must be greater than 0");
     expect(rows().find((x) => x.sentence.startsWith("Looked up prices for 5 items at Lima branch"))!.sentence).toContain("(4 not available)");
   });
 
@@ -613,7 +614,7 @@ describe("the calls Crewtavo's client makes", () => {
     const found = await search([{ key: "itemDescription", condition: "contains", values: ["Architectural shingles"], joinCondition: "and" }, at]);
     expect(found.items.length).toBe(3);
     expect(found.items[0]).toMatchObject({ itemNumber: "RF-30-CHAR", itemDescription: "Architectural shingles, 30-year, Charcoal", familyId: "RF-30", supplierName: "Ridgeline Roofing Products", status: "Active", color: { name: "Charcoal" } });
-    expect(found.items[0].uoms[0]).toEqual({ code: "BDL", name: "Bundle", description: "Stocking" });
+    expect(found.items[0].uoms[0]).toEqual({ code: "BDL", name: "Bundle", description: "Stocking", conversion: { quantity: 1, uom: "BDL" } });
     expect((await search([{ key: "productFamilyId", condition: "equals", values: ["RF-30"] }, at])).items).toHaveLength(3);
     expect((await search([{ key: "itemNumber", condition: "equals", values: ["RF-UL-SYN", "RF-IW-36"] }, at])).items).toHaveLength(2);
     // Lima doesn't carry the Slate designer shingle
@@ -628,5 +629,33 @@ describe("the calls Crewtavo's client makes", () => {
     expect(pic.status).toBe(200);
     expect(pic.headers.get("content-type")).toBe("image/png");
     expect((await call("/api/product/v1/items/nope/images")).status).toBe(404);
+  });
+
+  it("walks Crewtavo's whole sequence: token with a Client ID and secret, accounts, item search, one item, its picture, its price", async () => {
+    // As requestToken sends it: the sandbox auth server's path, Basic client_id:client_secret, the scopes in a form body.
+    const tok = await fetch(`${base()}/oauth2/aus1vp07knpuqf6Xz0h8/v1/token`, {
+      method: "POST",
+      headers: { authorization: `Basic ${btoa(`0oa-any-client-id:${KEY}`)}`, "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+      body: new URLSearchParams({ grant_type: "client_credentials", scope: "account.read location.read product.read pricing.read" }),
+    });
+    expect(tok.status).toBe(200);
+    const { access_token, expires_in } = await j(tok);
+    expect(expires_in).toBeGreaterThan(0);
+    const as = (path: string, json?: unknown) => call(path, { token: access_token, ...(json === undefined ? {} : { method: "POST", json }) });
+    const accts = await j(await as("/api/account/v1/search/accounts", { filters: [{ key: "accountType", condition: "equals", values: ["Ship-To"] }], pagination: { itemsPerPage: 100, pageNumber: 1 } }));
+    const ship = accts.shipTos[0];
+    const home = ship.branches.find((b: any) => b.homeBranch).number;
+    const found = await j(await as("/api/product/v1/search/items", { filters: [{ key: "itemDescription", condition: "contains", values: ["ice and water"], joinCondition: "and" }, { key: "branchNumber", condition: "equals", values: [home], joinCondition: null }], pagination: { itemsPerPage: 30, pageNumber: 1 } }));
+    expect(found.items.map((i: any) => i.itemNumber)).toEqual(["RF-IW-36", "RF-IW-HT"]);
+    const one = await j(await as(`/api/product/v1/items/RF-30-CHAR?embed=variations&familyItems=true`));
+    expect(one).toMatchObject({ itemNumber: "RF-30-CHAR", itemDescription: "Architectural shingles, 30-year, Charcoal", familyId: "RF-30", familyName: "Architectural shingles, 30-year", supplierName: "Ridgeline Roofing Products", status: "Active", isDimensional: false, color: { name: "Charcoal" } });
+    expect(one.uoms.find((u: any) => u.description === "Stocking").code).toBe("BDL");
+    expect(one.familyItems.map((f: any) => f.itemNumber)).toEqual(["RF-30-CHAR", "RF-30-WTHW", "RF-30-BARK"]);
+    expect(one.familyItems[1]).toEqual({ itemNumber: "RF-30-WTHW", itemDescription: "Architectural shingles, 30-year, Weathered Wood", color: { name: "Weathered Wood" } });
+    const pic = await call(`/api/product/v1/items/${one.images[0].assetId}/images`, { token: access_token, headers: { accept: "image/png, image/*" } });
+    expect(pic.status).toBe(200);
+    expect(pic.headers.get("content-type")).toBe("image/png");
+    const priced = await j(await as("/api/pricing/v2/prices", { requestId: "crewtavo-1", shipToNumber: ship.number, branchNumber: home, purpose: "estimating", lines: [{ id: "1", itemNumber: "RF-30-CHAR", quantity: 1, uom: "SQ" }] }));
+    expect(priced.lines).toEqual([expect.objectContaining({ id: "1", unitPrice: 115.5, status: { code: "OK", message: "Priced Successfully" } })]);
   });
 });

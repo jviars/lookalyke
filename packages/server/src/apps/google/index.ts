@@ -26,6 +26,9 @@ function googleError(status: number, message: string, c: Parameters<Parameters<t
   if (part === "maps" && /^\/maps\/api\//.test(sub)) return json(legacyFailure(sub, legacyStatusFor(status), message), 200);
   if (part === "signin") {
     if (/^\/o\/oauth2\//.test(sub)) return status === 401 ? errorPage(401, "Error 401: invalid_client", "The OAuth client was not found. Copy the client id from this sandbox's Connect panel.") : errorPage(status, `Error ${status}`, message);
+    // The token names no sandbox here, so nothing could look it up: Google's own answer to a token it doesn't know.
+    if (status === 401 && /^\/(oauth2\/)?revoke$/.test(sub)) return json({ error: "invalid_token", error_description: "Token expired or revoked" }, 400);
+    if (status === 401 && /^(\/oauth2\/v[23])?\/tokeninfo$/.test(sub)) return json({ error: "invalid_token", error_description: "Invalid Value" }, 400);
     if (TOKEN_PATH.test(sub)) return json({ error: tokenErrorCode(status), error_description: status === 401 ? "Unauthorized" : status >= 500 ? "Backend Error" : message }, status, { "cache-control": "no-store" });
   }
   // The pipeline refused the key before the fake ran: was there none, or one nobody issued?

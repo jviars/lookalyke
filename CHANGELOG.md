@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- ABC Supply answers exactly what Crewtavo's client reads (it works against ABC's real API): the single item uses
+  ABC's names (`itemDescription`, `supplierName`, `familyName`, `color.name`, `uoms` with their role, `familyItems`),
+  price lines carry `status: { code: "OK" }` (or `"Error"` with a message) and echo `shipToNumber`, and Connect shows
+  a Client ID and Client secret. Google's `POST /revoke` and `GET /tokeninfo` answer an unknown token with Google's own
+  `invalid_token` instead of asking for a key.
 - Quo answers its current API (`Quo-Api-Version: 2026-03-30`) next to the legacy v1, on the same account and texts:
   phone numbers and their members, users, sending and listing texts, calls (an empty list), and webhooks made with
   `POST /webhooks` (change, rotate, test, delete). Those webhooks get 2026-03-30 events, including

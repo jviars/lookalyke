@@ -7,8 +7,7 @@
  *   GET  /api/product/v1/items/:account/recents        items it bought lately
  *   GET  /api/product/v1/items/:assetId/images         an item's picture (a PNG)
  *
- * ABC's partner docs aren't public: these shapes follow what Crewtavo's client (apps/api/src/integrations/abcSupply.ts)
- * sends and reads, not ABC's docs.
+ * These shapes follow Crewtavo's client (apps/api/src/integrations/abcSupply.ts), which works against ABC's real API.
  */
 import { json, lkOf, type FakeApp, type FakeContext } from "../../define-app.js";
 import { placeholderFor } from "../fal/images.js";
@@ -25,11 +24,11 @@ const SHIP_TOS = [
 /** How often the account bought each item lately, before any order placed here (ABC counts its invoices). */
 const USUAL: Record<string, number> = { "RF-30-CHAR": 6, "RF-UL-SYN": 4, "RF-IW-36": 3, "RF-25-WTHW": 1, "RF-UL-FELT30": 1 };
 
-const familyId = (i: Item) => (i.color ? i.itemNumber.replace(/-[^-]+$/, "") : i.itemNumber);
+export const familyId = (i: Item) => (i.color ? i.itemNumber.replace(/-[^-]+$/, "") : i.itemNumber);
 const assetId = (i: Item) => `${i.itemNumber}-1`;
 
 /** An item the way Crewtavo's parser reads it (itemDescription, supplierName, familyId, uoms with a role, images). */
-function rawItem(i: Item) {
+export function rawItem(i: Item) {
   return {
     itemNumber: i.itemNumber,
     itemDescription: i.description,
@@ -40,7 +39,7 @@ function rawItem(i: Item) {
     status: "Active",
     isDimensional: false,
     color: i.color ? { name: i.color } : null,
-    uoms: i.uoms.map((u) => ({ code: u.code, name: u.description, description: u.code === i.baseUom ? "Stocking" : "Estimate" })),
+    uoms: i.uoms.map((u) => ({ code: u.code, name: u.description, description: u.code === i.baseUom ? "Stocking" : "Estimate", conversion: { quantity: u.per, uom: i.baseUom } })),
     images: [{ assetId: assetId(i), type: "Primary" }],
     hierarchy: { productGroup: { name: "Roofing", category: { name: i.family } } },
   };

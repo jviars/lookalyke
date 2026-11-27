@@ -458,7 +458,7 @@ test.describe("One source for every Connect surface", () => {
     await page.getByRole("button", { name: "Copy all as .env" }).click();
     const all = await read(page);
     expect(all).toContain(`LOOKALYKE_URL=${DEMO_URL}`);
-    for (const line of ["STRIPE_SECRET_KEY=", "TWILIO_AUTH_TOKEN=", "QUO_API_KEY=", "RESEND_API_KEY=", "OPENAI_BASE_URL=", "ANTHROPIC_API_KEY=", "CLOUDFLARE_API_TOKEN=", "FAL_KEY=", "ABC_SUPPLY_API_KEY=", "GOOGLE_CLIENT_SECRET="]) expect(all).toContain(line);
+    for (const line of ["STRIPE_SECRET_KEY=", "TWILIO_AUTH_TOKEN=", "QUO_API_KEY=", "RESEND_API_KEY=", "OPENAI_BASE_URL=", "ANTHROPIC_API_KEY=", "CLOUDFLARE_API_TOKEN=", "FAL_KEY=", "ABC_SUPPLY_CLIENT_SECRET=", "GOOGLE_CLIENT_SECRET="]) expect(all).toContain(line);
     expect(all).toContain(`STRIPE_SECRET_KEY=${main.secretKey}`);
     expect(all).not.toContain("SQUARE_"); // not turned on
     expect((all.match(/LOOKALYKE_URL=/g) ?? []).length).toBe(1); // once, not once per app
