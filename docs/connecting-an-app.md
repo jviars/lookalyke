@@ -155,6 +155,30 @@ app (or that your app registers through the service's own API, for services that
   your app answered, and the retries (after 1 minute, 5, 30 and 2 hours; the real services differ in details, and the
   app's notes say how).
 
+### Webhooks to your own machine (`lookalyke listen`)
+
+A Lookalyke on a server (Railway, a team copy) can't reach `localhost` on your laptop. Run `lookalyke listen` where your
+app runs instead of opening a tunnel:
+
+```sh
+npx lookalyke listen --url https://your-lookalyke.example.com --key lk_secret_...
+# from a checkout, until the package is on npm:
+node packages/server/dist/cli.js listen --url https://your-lookalyke.example.com --key lk_secret_...
+```
+
+It connects out to Lookalyke (nothing has to reach in), and every webhook for an address on your own machine or network
+(`localhost`, `127.0.0.1`, `10.x`, `192.168.x`, `*.local`) comes down that connection. The listener posts it to your app
+byte for byte, with the same signature headers, and reports what your app answered; Activity shows "It answered 200
+(through lookalyke listen)". Your app keeps registering its usual `http://localhost:3000/...` address.
+
+- With no listener running, those webhooks **wait** (Activity says so, with the command to copy) and go out as soon as
+  one connects. They don't use up their retries while they wait.
+- It only posts to this machine's own addresses. `--allow-host 192.168.1.20:3000` lets it post to another one;
+  `--forward-to http://localhost:4000` sends every webhook there instead, keeping its path.
+- The key is the sandbox's secret key (Connect shows it); a listener gets that sandbox's webhooks and no other's.
+  Several can run at once, and the dashboard's account row says "listening" while one is connected.
+- A Lookalyke on your own machine sends to `localhost` itself and never needs this.
+
 ## Turning it off again
 
 Unset `LOOKALYKE_URL` and put back the real keys. With the helper above, that is the only change.

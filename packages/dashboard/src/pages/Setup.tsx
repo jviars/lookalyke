@@ -10,9 +10,9 @@ import { actions, useStore } from "../data/store";
 import type { Sandbox } from "../data/types";
 import { useActiveSandbox, useConnectAll } from "../data/useConnect";
 import { copy } from "../lib/clipboard";
+import { isLoopbackHost, isPrivateHost } from "../lib/listen";
 import { maskSecret } from "../lib/format";
 
-const isLoopbackHost = (h: string) => h === "localhost" || h === "[::1]" || h === "::1" || /^127\./.test(h);
 
 /**
  * Which problem, if any, a typed webhook address has. The allowed list follows the server's own rule
@@ -30,8 +30,11 @@ function targetProblem(url: string, allowedHosts: string[], serverHost: string):
       const e = h.trim().toLowerCase();
       return !!e && (e === withPort || e === host);
     });
-    const here = isLoopbackHost(serverHost.replace(/:\d+$/, "").toLowerCase()) && isLoopbackHost(host);
-    return listed || here ? null : "not-allowed";
+    const serverName = serverHost.replace(/:\d+$/, "").toLowerCase();
+    const here = isLoopbackHost(serverName) && isLoopbackHost(host);
+    // A hosted copy hands webhooks for your own machine or network to `lookalyke listen`.
+    const relayed = !isLoopbackHost(serverName) && isPrivateHost(host);
+    return listed || here || relayed ? null : "not-allowed";
   } catch {
     return "invalid";
   }

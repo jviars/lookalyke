@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `lookalyke listen`: a hosted copy's webhooks for your own machine (`localhost`, private addresses) go to the app on
+  your laptop through a connection the listener opens, signatures and bytes unchanged, with no tunnel. Without a
+  listener they wait instead of failing. It posts only to this machine unless `--allow-host` says otherwise;
+  `--forward-to` sends everything to one address. The dashboard shows a waiting webhook's command to copy, the command
+  under "Webhooks go to" in Connect, and "listening" beside the sandbox while one is connected.
+
 - ABC Supply answers exactly what Crewtavo's client reads (it works against ABC's real API): the single item uses
   ABC's names (`itemDescription`, `supplierName`, `familyName`, `color.name`, `uoms` with their role, `familyItems`),
   price lines carry `status: { code: "OK" }` (or `"Error"` with a message) and echo `shipToNumber`, and Connect shows

@@ -1,6 +1,8 @@
 import { AppTile } from "./AppIcon";
 import { APP_BY_ID } from "../data/catalog";
-import { actions } from "../data/store";
+import { actions, useStore } from "../data/store";
+import { listenCommand } from "../lib/listen";
+import { useCopied } from "./Connect";
 import type { ActivityEvent } from "../data/types";
 import { relativeTime } from "../lib/format";
 
@@ -32,8 +34,21 @@ export function StatusText({ status }: { status: ActivityEvent["status"] }) {
  * line under it, then the status code and time on the right. Failed webhooks
  * get Send again; a service set to Down gets Bring back up.
  */
+/** A webhook waiting for `lookalyke listen`: copies the command to run where the app runs. */
+function CopyListenButton() {
+  const publicUrl = useStore((s) => s.publicUrl);
+  const key = useStore((s) => s.sandboxes.find((b) => b.id === s.activeSandbox)?.secretKey ?? "");
+  const { copied, run } = useCopied();
+  return (
+    <button className="btn row__action" onClick={() => run(listenCommand(publicUrl, key))}>
+      {copied ? "Copied" : "Copy command"}
+    </button>
+  );
+}
+
 export function EventRow({ event: e, now, onOpen }: Props) {
   const app = APP_BY_ID[e.appId];
+  const waiting = e.kind === "webhook" && e.status.text === "Waiting";
   return (
     <li className="row">
       {app && <AppTile logo={app.logo} />}
@@ -49,6 +64,7 @@ export function EventRow({ event: e, now, onOpen }: Props) {
           )}
         </div>
       </div>
+      {waiting && !e.action && <CopyListenButton />}
       {e.action && (
         <button
           className="btn row__action"

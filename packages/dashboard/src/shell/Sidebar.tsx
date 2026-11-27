@@ -133,6 +133,7 @@ export function Sidebar() {
               <span className="account__sandbox">
                 <span className={`dot ${active?.active ? "dot--green" : "dot--idle"}`} />
                 {active?.name} sandbox
+                {active?.listening?.length ? <span className="account__listening" title={`lookalyke listen is running on ${active.listening.join(", ")}`}>{" · listening"}</span> : null}
               </span>
             </motion.span>
           </button>

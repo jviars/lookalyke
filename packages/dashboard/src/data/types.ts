@@ -232,6 +232,8 @@ export interface Sandbox {
   webhookSecrets: Record<AppId, string>;
   /** Where each app's webhooks (or sign-in redirects) go. Changed in Setup. */
   webhookTargets: Record<AppId, string>;
+  /** The machines running `lookalyke listen` for it (a hosted copy); left out when none is. */
+  listening?: string[];
 }
 
 export interface Person {

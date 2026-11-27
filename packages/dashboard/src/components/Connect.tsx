@@ -7,6 +7,7 @@ import { useConnect } from "../data/useConnect";
 import type { AppDef } from "../data/types";
 import { writeClipboard } from "../lib/clipboard";
 import { maskSecret } from "../lib/format";
+import { isHosted, listenCommand } from "../lib/listen";
 import { Modal } from "./Modal";
 
 /* ================================================================== */
@@ -130,7 +131,32 @@ function FieldRow({ field: f, appId, reveal, onToggleReveal, editable }: { field
           </button>
         </p>
       )}
+      {f.id === "webhooks" && <ListenHint />}
     </div>
+  );
+}
+
+/**
+ * On a hosted copy, under "Webhooks go to": how webhooks reach an app on the developer's own computer
+ * (`lookalyke listen`), or which machines are listening now. A copy on your own machine needs none of it.
+ */
+export function ListenHint() {
+  const address = useStore((s) => s.address);
+  const publicUrl = useStore((s) => s.publicUrl);
+  const sb = useStore((s) => s.sandboxes.find((b) => b.id === s.activeSandbox));
+  if (!isHosted(address) || !sb?.secretKey) return null;
+  const machines = sb.listening ?? [];
+  if (machines.length)
+    return (
+      <p className="cfield__note">
+        <span className="dot dot--green" aria-hidden="true" /> Listening on {machines.join(", ")}: webhooks to that computer reach your app.
+      </p>
+    );
+  return (
+    <p className="cfield__note">
+      App on your own computer? Run <code className="mono">npx lookalyke listen</code> there and webhooks to localhost reach it.
+      <CopyIconButton value={listenCommand(publicUrl, sb.secretKey)} label="the lookalyke listen command" />
+    </p>
   );
 }
 

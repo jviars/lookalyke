@@ -43,6 +43,7 @@ Open **Activity** to inspect the request and response. The customer is also avai
 - **Requests and webhooks.** Inspect request bodies, responses, and delivery attempts. Trigger a payment event or retry a failed webhook.
 - **Failure handling.** Use **Break things** to slow a service, return a chosen HTTP error, or drop connections. Simulate declined cards, undelivered texts, and bounced email.
 - **Customer interactions.** Reply to messages as a test customer in Quo or Twilio. Read email rendered in the Resend and Mailgun test inboxes.
+- **Webhooks to your laptop from a hosted copy.** `npx lookalyke listen` carries a server's webhooks to the app on your machine, no tunnel needed ([how](docs/connecting-an-app.md#webhooks-to-your-own-machine-lookalyke-listen)).
 - **Isolated workflows.** Give each feature or test run a sandbox with its own keys, data, and webhook destinations. Seed a sandbox with sample records to start from a known state.
 
 ## Supported services
