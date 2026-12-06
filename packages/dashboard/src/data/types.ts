@@ -250,11 +250,29 @@ export interface Invite {
 }
 
 /**
+ * An API key (lk_api_...) for scripts and AI agents. The key itself is only ever in the answer that made it (`key`);
+ * after that the server knows only its hash, and `hint` ("lk_api_abcd…wxyz") is what tells keys apart.
+ */
+export interface ApiKey {
+  id: string;
+  name: string;
+  /** The one sandbox it is for, or null for every sandbox. */
+  sandbox: string | null;
+  hint: string;
+  createdAt: number;
+  createdBy: string;
+  lastUsedAt: number | null;
+  /** Only on the answer that made it. */
+  key?: string;
+}
+
+/**
  * Who is looking at the dashboard. "local" is sign-in off on the same machine ("This computer"); "admin" is the
- * admin token (CLI, scripts: acts as the owner, has no person); "anonymous" is nobody yet (sign-in or first run).
+ * admin token (CLI, scripts: acts as the owner, has no person); "apikey" is an API key (scripts and agents; it never
+ * draws the dashboard); "anonymous" is nobody yet (sign-in or first run).
  */
 export interface Session {
-  mode: "local" | "account" | "admin" | "anonymous";
+  mode: "local" | "account" | "admin" | "apikey" | "anonymous";
   person: Person | null;
   hasPassword: boolean;
   passkeys: Array<{ id: string; label: string; addedAt: number }>;

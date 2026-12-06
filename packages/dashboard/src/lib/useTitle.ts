@@ -8,6 +8,7 @@ const TITLES: Record<string, string> = {
   "/apps": "Apps",
   "/break": "Break things",
   "/setup": "Setup",
+  "/keys": "API keys",
   "/sign-in": "Sign in",
   "/welcome": "Welcome",
 };

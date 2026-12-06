@@ -256,3 +256,30 @@
 .form-row label { color: var(--text-2); font-size: 12.5px; font-weight: 600; }
 .form-actions { display: flex; align-items: center; gap: 12px; margin-top: 4px; }
 .form-note { color: var(--green); font-size: 13px; }
+
+/* ---------- API keys ---------- */
+.api-keys .block { max-width: 760px; }
+.key-list { margin-top: 10px; }
+.key-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 62px;
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+}
+.key-row__icon { flex: none; color: var(--text-3); }
+.key-row__what { flex: 1; min-width: 0; }
+.key-row__name { display: flex; align-items: center; gap: 8px; font-size: 14px; line-height: 20px; font-weight: 600; }
+.key-row__sub { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 10px; color: var(--text-3); font-size: 13px; line-height: 18px; }
+.key-row__sub code { font-size: 12px; color: var(--text-2); }
+.key-row__used { color: var(--text-3); font-size: 12.5px; white-space: nowrap; }
+.key-row__used-inline { display: none; }
+.key-scope { margin-top: 16px; display: grid; gap: 8px; }
+.key-scope__label { color: var(--text-2); font-size: 12.5px; font-weight: 600; }
+.key-scope__list { display: grid; gap: 8px; max-height: 232px; overflow-y: auto; }
+.key-scope .radio { text-align: left; }
+.key-warn { color: var(--text); font-weight: 600; }
+.paste { flex-direction: column; align-items: stretch; }
+.paste__text { margin: 0; padding: 12px 14px; background: var(--raised); border: 1px solid var(--border); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 18px; }
+.paste__copy { align-self: flex-end; }

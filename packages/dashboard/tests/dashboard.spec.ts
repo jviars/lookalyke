@@ -301,7 +301,7 @@ test.describe("Apps", () => {
     await page.getByRole("button", { name: /^Payments 3$/ }).click();
     await expect(page.getByRole("heading", { name: /All apps 3/ })).toBeVisible();
     await expect(page.getByText("Popular for testing")).toHaveCount(0);
-    await page.getByRole("button", { name: /^All 27$/ }).click();
+    await page.getByRole("button", { name: /^All 28$/ }).click();
     await page.getByLabel("Find an app").fill("mailgun");
     await expect(page.getByRole("heading", { name: /All apps 1/ })).toBeVisible();
     await expect(page.getByRole("switch", { name: "Mailgun on or off" })).toBeVisible();

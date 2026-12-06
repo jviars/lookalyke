@@ -5,7 +5,7 @@
 <h1 align="center">Lookalyke</h1>
 
 <p align="center">
-  <strong>Lookalikes of Stripe, Twilio, OpenAI and 24 more APIs, for building and testing your app.</strong><br>
+  <strong>Lookalikes of Stripe, Twilio, OpenAI and 25 more APIs, for building and testing your app.</strong><br>
   Real HTTP, your real SDKs, signed webhooks and failures on demand, with no accounts and no real money or messages.
 </p>
 
@@ -43,7 +43,7 @@ npx lookalyke
 - **It remembers.** A customer you create is there on the next call, invoices get paid, and email lands in an inbox you can read.
 - **Webhooks, signed like the real ones.** Trigger a payment, a customer's text reply or a bounced email, and your handler gets the event with a valid signature, retried if it fails.
 - **Break things on purpose.** Slow a service down, return a 429 or 500, drop connections, decline a card.
-- **Checked against the vendors' published APIs.** Responses and webhooks from eleven providers are compared with their own API descriptions on every change ([report](docs/conformance.md)).
+- **Checked against the vendors' published APIs.** Responses and webhooks from twelve providers are compared with their own API descriptions on every change ([report](docs/conformance.md)).
 - **One copy for the whole team.** Deploy it on Railway with sign-in and passkeys, and `npx lookalyke listen` still brings its webhooks to the app on your laptop.
 
 ## Quickstart
@@ -53,6 +53,8 @@ npx lookalyke
 Railway gives your team one Lookalyke at an `https://` address, with persistent storage and owner sign-in. Open the [Lookalyke template](https://railway.com/deploy/lookalyke) and choose **Deploy Now**: it makes the service from this repository with a volume at `/data`, a public domain and `LOOKALYKE_PUBLIC_URL` set. Open the address as soon as it deploys, because the first visit creates the owner account. The [Railway guide](docs/railway.md) has the steps to do it by hand.
 
 A shared copy should be on HTTPS: passkey sign-in only works there, the sign-in cookie is marked `Secure` only there, and sandbox keys and test data cross the network encrypted ([why HTTPS matters](docs/railway.md#why-https-matters-for-a-shared-copy)). Webhooks still reach the app on your laptop through `npx lookalyke listen`, with no tunnel.
+
+To let a script or an AI agent drive the copy (turn apps on, run triggers, text as a customer, break things, read Activity), open **API keys** in the dashboard and create a key. Give the agent the address and the key; `<address>/_lookalyke/api/agent` tells it the rest ([API keys](docs/running.md#driving-a-copy-on-a-server-api-keys)).
 
 ### Run it on your computer
 
@@ -110,7 +112,7 @@ Open **Activity** to inspect the request and response. The customer is also avai
 | Identity and Google | Clerk, GitHub, Microsoft (Entra ID), Sign in with Apple, Okta, Google Sign-in, Calendar, Drive, Gmail, Gemini, and Maps |
 | Infrastructure and work management | AWS (S3, SQS, STS, IAM, KMS, Cognito), MongoDB Atlas, Cloudflare, Vercel, Linear |
 | Accounting | QuickBooks, Zoho Books |
-| Social, direct mail, and suppliers | Meta Graph API, Lob, ABC Supply |
+| Social, direct mail, and suppliers | Meta Graph API, Discord, Lob, ABC Supply |
 
 Each service has its own path under the server’s address. A sandbox key can authenticate across its enabled services. See the [connection guide](docs/connecting-an-app.md) for SDK configuration and auth details.
 
@@ -138,7 +140,7 @@ The [running guide](docs/running.md) covers the CLI, Docker, and library options
 
 ## Scope
 
-Each emulator implements a subset of its provider’s API. Each service’s page under [lookalyke.dev/docs/services](https://lookalyke.dev/docs/services/) lists the calls its emulator answers. A call an emulator does not support gets an error, and the service’s **Requests** tab shows what your app asked for. The [conformance report](docs/conformance.md) tracks coverage for eleven providers, all of which pass with no unexplained difference. CI requires the published-API checks for Stripe, Square, Twilio, Cloudflare, Lob, and Resend, and audits the rest.
+Each emulator implements a subset of its provider’s API. Each service’s page under [lookalyke.dev/docs/services](https://lookalyke.dev/docs/services/) lists the calls its emulator answers. A call an emulator does not support gets an error, and the service’s **Requests** tab shows what your app asked for. The [conformance report](docs/conformance.md) tracks coverage for twelve providers, all of which pass with no unexplained difference. CI requires the published-API checks for Stripe, Square, Twilio, Cloudflare, Lob, Resend, and Discord, and audits the rest.
 
 Apps of your own can be added in code through [`extraApps`](docs/writing-an-app.md). They run inside the Lookalyke process and show in the dashboard like the built-in ones. Registry installation and the dashboard editor for scripted AI replies are still open.
 

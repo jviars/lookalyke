@@ -2,6 +2,10 @@
  * The live stream, `GET /_lookalyke/events?sandbox=<id>`: Server-Sent Events. `hello` once, then `activity` for every
  * request or webhook delivery (new or changed) and `state` with the slices that changed. A `: ping` comment every 20
  * seconds keeps proxies from closing it. Same sign-in rules as the API; EventSource sends the cookie by itself.
+ *
+ * A stream outlives the request that opened it, so the sign-in is looked at again before every frame and ping: once an
+ * API key is revoked (or its sandbox or maker is gone), or a person signs out or is removed, the stream is closed
+ * without sending anything more.
  */
 import { Hono, type Context } from "hono";
 import { onError, sandboxOf, type Deps } from "./util.js";
@@ -15,9 +19,10 @@ export const pingMs = () => Math.max(50, Number(process.env.LOOKALYKE_SSE_PING_M
 
 /**
  * A Server-Sent Events answer with a `: ping` every `pingMs()`. `open` gets `send` and `close` (to end it from this side)
- * and returns what to undo when the stream ends, whichever side ends it.
+ * and returns what to undo when the stream ends, whichever side ends it. `allowed`, if given, is asked before anything
+ * is sent; the first time it says no, the stream is closed instead.
  */
-export function sse(c: Context, open: (send: (text: string) => void, close: () => void) => () => void): Response {
+export function sse(c: Context, open: (send: (text: string) => void, close: () => void) => () => void, allowed?: () => boolean): Response {
   const enc = new TextEncoder();
   let timer: ReturnType<typeof setInterval> | undefined;
   let undo: (() => void) | undefined;
@@ -39,6 +44,7 @@ export function sse(c: Context, open: (send: (text: string) => void, close: () =
   };
   const send = (text: string) => {
     if (finished) return;
+    if (allowed && !allowed()) return finish(true);
     if ((ctl.desiredSize ?? 1) < -MAX_BACKLOG) return finish(true);
     try {
       ctl.enqueue(enc.encode(text));
@@ -73,10 +79,15 @@ export function mountStream(app: Hono, deps: Deps) {
 
   ev.get("/", (c) => {
     const sb = sandboxOf(c, deps);
-    return sse(c, (send) => {
-      send(frame("hello", { sandbox: sb.id, at: Date.now() }));
-      return core.hub.subscribe(sb.id, (m) => send(frame(m.event, m.data)));
-    });
+    const caller = auth.resolve(c);
+    return sse(
+      c,
+      (send) => {
+        send(frame("hello", { sandbox: sb.id, at: Date.now() }));
+        return core.hub.subscribe(sb.id, (m) => send(frame(m.event, m.data)));
+      },
+      () => auth.stillValid(caller),
+    );
   });
 
   app.route("/_lookalyke/events", ev);

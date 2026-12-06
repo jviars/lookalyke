@@ -27,5 +27,6 @@ import microsoft from "./apps/microsoft/index.js";
 import apple from "./apps/apple/index.js";
 import okta from "./apps/okta/index.js";
 import mongodb_atlas from "./apps/mongodb-atlas/index.js";
+import discord from "./apps/discord/index.js";
 
-export const BUILTIN_APPS: AppDefinition<any>[] = [stripe, square, paypal, twilio, quo, resend, mailgun, openai, anthropic, fal, google, github, clerk, cloudflare, vercel, quickbooks, zoho, meta, lob, abc_supply, linear, aws, slack, microsoft, apple, okta, mongodb_atlas];
+export const BUILTIN_APPS: AppDefinition<any>[] = [stripe, square, paypal, twilio, quo, resend, mailgun, openai, anthropic, fal, google, github, clerk, cloudflare, vercel, quickbooks, zoho, meta, lob, abc_supply, linear, aws, slack, microsoft, apple, okta, mongodb_atlas, discord];

@@ -2,17 +2,18 @@
 import type { Hono } from "hono";
 import { HttpError, notFound } from "../errors.js";
 import type { SeedInfo } from "../define-app.js";
-import { appOf, bodyOf, optBool, optStr, sandboxOf, type Deps } from "./util.js";
+import { appOf, bodyOf, optBool, optStr, sandboxOf, seedsFor, type Deps } from "./util.js";
 
 export function mountSeeds(api: Hono, deps: Deps) {
   const { core } = deps;
 
-  api.get("/seeds", (c) => c.json(core.listSeeds()));
+  api.get("/seeds", (c) => c.json(seedsFor(c, deps)));
 
   api.post("/seeds/:id/load", (c) => {
     const sb = sandboxOf(c, deps);
     const id = c.req.param("id");
-    const seed = core.listSeeds().find((s) => s.id === id);
+    // From the caller's own list: a key for one sandbox can't load what was saved from another.
+    const seed = seedsFor(c, deps).find((s) => s.id === id);
     if (!seed || !core.loadSeed(sb.id, id)) throw notFound(`There's no starting data called "${id.slice(0, 40)}".`);
     return c.json({ activeSeed: id, message: `Loaded \u201c${seed.name}\u201d` });
   });

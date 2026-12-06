@@ -81,11 +81,11 @@ jobs:
           path: packages/server/test/conformance/.cache
           key: conformance-specs-${{ hashFiles('packages/server/test/conformance/apps/*.ts') }}
       # Required: the six whose descriptions are pinned to a commit, so only a change here can break them.
-      - name: Require Stripe, Square, Twilio, Cloudflare, Lob and Resend conformance
-        run: pnpm --filter lookalyke conformance --app stripe,square,twilio,cloudflare,lob,resend
-      # Audited: all eleven. Google, Vercel, PayPal, Quo and Mailgun publish at addresses whose content can change
+      - name: Require Stripe, Square, Twilio, Cloudflare, Lob, Resend and Discord conformance
+        run: pnpm --filter lookalyke conformance --app stripe,square,twilio,cloudflare,lob,resend,discord
+      # Audited: all twelve. Google, Vercel, PayPal, Quo and Mailgun publish at addresses whose content can change
       # under us, so a new difference there is flagged for review instead of failing the build.
-      - name: Audit all eleven configured apps
+      - name: Audit all twelve configured apps
         id: full-audit
         continue-on-error: true
         run: pnpm --filter lookalyke conformance

@@ -91,6 +91,20 @@ export interface AccountRow {
   lastSeen: number | null;
 }
 
+/** An API key as stored: never the key itself, only its SHA-256 and a hint (the first and last four of its random part). */
+export interface ApiKeyRow {
+  id: string;
+  name: string;
+  keyHash: string;
+  hint: string;
+  /** The one sandbox it is for, or null for every sandbox. */
+  sandboxId: string | null;
+  /** An account id, "admin" (the admin token) or "local" (this computer), as for invites. */
+  createdBy: string | null;
+  createdAt: number;
+  lastUsedAt: number | null;
+}
+
 const sandboxFrom = (r: any): SandboxRow => ({
   id: r.id,
   name: r.name,
@@ -154,6 +168,17 @@ const deliveryFrom = (r: any): DeliveryRow => ({
   via: r.via ?? null,
 });
 
+const apiKeyFrom = (r: any): ApiKeyRow => ({
+  id: r.id,
+  name: r.name,
+  keyHash: r.key_hash,
+  hint: r.hint,
+  sandboxId: r.sandbox_id,
+  createdBy: r.created_by,
+  createdAt: r.created_at,
+  lastUsedAt: r.last_used_at,
+});
+
 const accountFrom = (r: any): AccountRow => ({
   id: r.id,
   email: r.email,
@@ -207,7 +232,7 @@ export class Store {
     // Child tables reference the id, so move them with it.
     const tx = this.db.transaction(() => {
       this.db.pragma("defer_foreign_keys = ON");
-      for (const t of ["sandbox_apps", "behavior", "app_state", "webhook_config", "requests", "deliveries"]) this.db.prepare(`update ${t} set sandbox_id = ? where sandbox_id = ?`).run(slug, id);
+      for (const t of ["sandbox_apps", "behavior", "app_state", "webhook_config", "requests", "deliveries", "api_keys", "saved_seeds"]) this.db.prepare(`update ${t} set sandbox_id = ? where sandbox_id = ?`).run(slug, id);
       this.db.prepare("update sandboxes set id = ?, name = ? where id = ?").run(slug, slug, id);
     });
     tx();
@@ -215,6 +240,9 @@ export class Store {
   }
   deleteSandbox(id: string) {
     this.db.prepare("delete from sandboxes where id = ?").run(id);
+    // Starting data saved from it stays (people may have loaded it elsewhere), but no longer belongs to a sandbox, so a
+    // later sandbox with the same name doesn't inherit it.
+    this.db.prepare("update saved_seeds set sandbox_id = null where sandbox_id = ?").run(id);
   }
   rotateKeys(id: string): SandboxRow | null {
     this.db.prepare("update sandboxes set secret_key = ?, public_key = ? where id = ?").run(newSecretKey(), newPublicKey(), id);
@@ -489,12 +517,15 @@ export class Store {
 
   /* ----- saved seeds ----- */
 
-  listSavedSeeds(): Array<{ id: string; name: string; blurb: string }> {
-    return this.db.prepare("select id, name, blurb from saved_seeds order by created_at").all() as any[];
+  /** Saved starting data, oldest first. `sandboxId` is the sandbox it was saved from (null if that wasn't recorded, or the sandbox is gone). */
+  listSavedSeeds(): Array<{ id: string; name: string; blurb: string; sandboxId: string | null }> {
+    return (this.db.prepare("select id, name, blurb, sandbox_id from saved_seeds order by created_at").all() as any[]).map((r) => ({ id: r.id, name: r.name, blurb: r.blurb, sandboxId: r.sandbox_id ?? null }));
   }
-  saveSeed(name: string, blurb: string, data: unknown): { id: string; name: string; blurb: string } {
+  saveSeed(name: string, blurb: string, data: unknown, sandboxId: string | null = null): { id: string; name: string; blurb: string } {
     const id = `saved-${slugify(name) || makeId("s", 6)}`;
-    this.db.prepare("insert into saved_seeds(id,name,blurb,data,created_at) values(?,?,?,?,?) on conflict(id) do update set data=excluded.data, blurb=excluded.blurb").run(id, name, blurb, JSON.stringify(data), now());
+    this.db
+      .prepare("insert into saved_seeds(id,name,blurb,data,created_at,sandbox_id) values(?,?,?,?,?,?) on conflict(id) do update set data=excluded.data, blurb=excluded.blurb, sandbox_id=excluded.sandbox_id")
+      .run(id, name, blurb, JSON.stringify(data), now(), sandboxId);
     return { id, name, blurb };
   }
   getSavedSeed(id: string): { name: string; data: any } | null {
@@ -602,6 +633,39 @@ export class Store {
   }
   removePasskey(accountId: string, id: string) {
     this.db.prepare("delete from passkeys where account_id = ? and id = ?").run(accountId, id);
+  }
+
+  /* ----- API keys ----- */
+
+  createApiKey(k: { name: string; keyHash: string; hint: string; sandboxId: string | null; createdBy: string | null }): ApiKeyRow {
+    const id = makeId("key", 10);
+    this.db.prepare("insert into api_keys(id,name,key_hash,hint,sandbox_id,created_by,created_at,last_used_at) values(?,?,?,?,?,?,?,null)").run(id, k.name, k.keyHash, k.hint, k.sandboxId, k.createdBy, now());
+    return this.getApiKey(id)!;
+  }
+  getApiKey(id: string): ApiKeyRow | null {
+    const r = this.db.prepare("select * from api_keys where id = ?").get(id);
+    return r ? apiKeyFrom(r) : null;
+  }
+  /** The key with this hash. A key whose sandbox was deleted went with it (on delete cascade). */
+  findApiKey(keyHash: string): ApiKeyRow | null {
+    const r = this.db.prepare("select * from api_keys where key_hash = ?").get(keyHash);
+    return r ? apiKeyFrom(r) : null;
+  }
+  listApiKeys(): ApiKeyRow[] {
+    return (this.db.prepare("select * from api_keys order by created_at desc, rowid desc").all() as any[]).map(apiKeyFrom);
+  }
+  countApiKeys(): number {
+    return (this.db.prepare("select count(*) c from api_keys").get() as any).c;
+  }
+  touchApiKey(id: string, at: number) {
+    this.db.prepare("update api_keys set last_used_at = ? where id = ?").run(at, id);
+  }
+  deleteApiKey(id: string): boolean {
+    return this.db.prepare("delete from api_keys where id = ?").run(id).changes > 0;
+  }
+  /** The keys a person made, when they are removed: their access ends with them. */
+  deleteApiKeysBy(createdBy: string): number {
+    return this.db.prepare("delete from api_keys where created_by = ?").run(createdBy).changes;
   }
 
   /* ----- global settings ----- */

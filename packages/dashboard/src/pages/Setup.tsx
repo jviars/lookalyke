@@ -260,6 +260,19 @@ export function Setup() {
         </form>
       </section>
 
+      {/* ---------- API keys: their own page ---------- */}
+      <section className="block" aria-labelledby="api-keys">
+        <h2 className="block__title" id="api-keys">
+          API keys
+        </h2>
+        <p className="block__sub">Let a script or an AI agent drive this Lookalyke without a browser: turn apps on, run triggers, break things and read Activity.</p>
+        <p className="block__sub" style={{ marginTop: 10 }}>
+          <Link className="link" to="/keys">
+            Manage API keys
+          </Link>
+        </p>
+      </section>
+
       {/* ---------- Who has access: moved to People ---------- */}
       <section className="block" aria-labelledby="access">
         <h2 className="block__title" id="access">

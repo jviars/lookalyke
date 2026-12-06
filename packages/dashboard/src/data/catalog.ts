@@ -1,4 +1,4 @@
-import { appleKeyId, appleP8, appleServicesId, appleTeamId, atlasClientId, atlasOrgId, awsAccountId, cognitoClientId, cognitoIdentityPoolId, cognitoPoolId, F, googleClientId, microsoftClientId, microsoftTenantId, oktaClientId, quickbooksRealm, slackClientId, slackWebhookUrl, twilioSid } from "./connect";
+import { appleKeyId, appleP8, appleServicesId, appleTeamId, atlasClientId, atlasOrgId, awsAccountId, cognitoClientId, cognitoIdentityPoolId, cognitoPoolId, DISCORD_GUILD_ID, discordApplicationId, discordPublicKey, discordWebhookUrl, F, googleClientId, microsoftClientId, microsoftTenantId, oktaClientId, quickbooksRealm, slackClientId, slackWebhookUrl, twilioSid } from "./connect";
 import type { AppDef, Category } from "./types";
 
 /**
@@ -553,6 +553,29 @@ export const CATALOG: AppDef[] = [
       ],
       tryIt: (s) => `curl ${s.appUrl}/api/oauth/token \\\n  -u ${atlasClientId(s)}:${s.sandbox.secretKey} \\\n  -d grant_type=client_credentials`,
       tryNote: 'Run this from where your app runs. An access token back means the address and service account work. With API keys instead: curl --digest -u <public key>:<private key> -H "Accept: application/vnd.atlas.2024-08-05+json" <address>/api/atlas/v2/groups',
+    },
+  },
+  {
+    id: "discord",
+    name: "Discord",
+    category: "Social",
+    summary: "Bots: messages, slash commands, buttons and modals over HTTP, webhooks and OAuth2.",
+    logo: { kind: "icon", icon: "discord", color: "#5865F2" },
+    path: "/discord",
+    docs: "https://discord.com/developers/docs",
+    connect: {
+      fields: [
+        F.address("@discordjs/rest's api option; it adds /v10", { env: "DISCORD_API_URL", suffix: "/api" }),
+        F.text("application-id", "Application ID", { env: "DISCORD_APPLICATION_ID", hint: "Also the client ID; safe in the browser", value: discordApplicationId }),
+        F.secretKey("Bot token", "DISCORD_BOT_TOKEN", "Sent as: Authorization: Bot \u2026"),
+        F.text("public-key", "Public key", { env: "DISCORD_PUBLIC_KEY", hint: "Checks the Ed25519 signature on interactions", value: discordPublicKey }),
+        F.text("client-secret", "Client secret", { env: "DISCORD_CLIENT_SECRET", hint: "Server only", secret: true, value: (s) => s.sandbox.secretKey }),
+        F.text("guild-id", "Server ID", { env: "DISCORD_GUILD_ID", hint: "Maple Ridge Roofing, where the bot is", value: () => DISCORD_GUILD_ID }),
+        F.text("incoming-webhook", "Incoming webhook URL", { env: "DISCORD_WEBHOOK_URL", hint: "A secret: posts to #jobs as \u201cJob board\u201d", secret: true, value: discordWebhookUrl }),
+        F.webhooks("discord", "Interactions Endpoint URL", "Slash commands, button clicks and modals are sent here"),
+      ],
+      tryIt: (s) => `curl ${s.appUrl}/api/v10/users/@me \\\n  -H "Authorization: Bot ${s.sandbox.secretKey}"`,
+      tryNote: "Run this from where your app runs. The bot's user back means the address and bot token work.",
     },
   },
 ];

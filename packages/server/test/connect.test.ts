@@ -1,13 +1,13 @@
 /**
  * The dashboard and the server must never disagree about what Connect says. This runs the dashboard's own Connect code
- * (packages/dashboard/src/data/catalog.ts + connect.ts, plain TypeScript) next to src/connect.ts for all 27 apps and
+ * (packages/dashboard/src/data/catalog.ts + connect.ts, plain TypeScript) next to src/connect.ts for all 28 apps and
  * checks that the .env text, the field labels, hints, order and values, and the try-it command come out the same.
  */
 import { parseEnv } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CATALOG } from "../../dashboard/src/data/catalog";
 import { deriveHex as dashboardDeriveHex } from "../../dashboard/src/lib/ids";
-import { buildEnv, connectScope, resolveConnect } from "../../dashboard/src/data/connect";
+import { buildEnv, connectScope, discordApplicationId as dashboardDiscordAppId, discordPublicKey as dashboardDiscordKey, resolveConnect } from "../../dashboard/src/data/connect";
 import type { AppDef, Sandbox } from "../../dashboard/src/data/types";
 import { connectAll, connectFor, SIGNING_APPS, type ConnectApp } from "../src/connect";
 import { PARTS } from "../src/core";
@@ -15,6 +15,8 @@ import { deriveHex } from "../src/ids";
 import type { RunningServer } from "../src/index";
 import { BUILTIN_APPS } from "../src/registry";
 import { signRequest } from "../src/apps/aws/sigv4";
+import { discordApplicationId, discordPublicKey, signEd25519 } from "../src/apps/discord/ids";
+import nodeCrypto from "node:crypto";
 import { startTestServer } from "./helpers";
 
 const BASE = "http://127.0.0.1:4100";
@@ -50,9 +52,9 @@ const connectApp = (id: string): ConnectApp => {
 const info = (sb: Sandbox, partsOff: string[] = []) => ({ webhookSecrets: sb.webhookSecrets, webhookTargets: sb.webhookTargets, partsOff });
 
 describe("the dashboard's Connect and the server's agree", () => {
-  it("both know the same 27 apps, in the same order, with the same names", () => {
-    expect(CATALOG).toHaveLength(27);
-    expect(BUILTIN_APPS).toHaveLength(27);
+  it("both know the same 28 apps, in the same order, with the same names", () => {
+    expect(CATALOG).toHaveLength(28);
+    expect(BUILTIN_APPS).toHaveLength(28);
     expect(CATALOG.map((a) => a.id)).toEqual(BUILTIN_APPS.map((a) => a.id));
     expect(CATALOG.map((a) => a.name)).toEqual(BUILTIN_APPS.map((a) => a.name));
   });
@@ -145,6 +147,23 @@ describe("the dashboard's Connect and the server's agree", () => {
     expect(c.fields.map((f) => f.label)).toEqual(["Address", "API key"]);
     expect(c.env).toBe(`# One address for every app. Your code adds /acme.\nLOOKALYKE_URL=${BASE}\nACME_CLOUD_API_KEY=${sb.secretKey}`);
     expect(c.tryIt).toContain(`${BASE}/acme`);
+  });
+
+  it("Discord's public key and application id: the dashboard's @noble/ed25519 and the server's node:crypto agree", () => {
+    for (const whsec of ["whsec_00000000000000000000000000000000", `whsec_${deriveHex("discord-a", 32)}`, `whsec_${deriveHex("discord-b", 32)}`]) {
+      const sb = { ...sandbox("main"), webhookSecrets: { discord: whsec } };
+      const scope = connectScope(BASE, CATALOG.find((a) => a.id === "discord")!, sb);
+      const fromDashboard = dashboardDiscordKey(scope);
+      expect(fromDashboard).toMatch(/^[0-9a-f]{64}$/);
+      expect(fromDashboard).toBe(discordPublicKey(whsec));
+      // And it is the key the server signs interactions with: a signature checks out against it.
+      const spki = Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), Buffer.from(fromDashboard, "hex")]);
+      const pub = nodeCrypto.createPublicKey({ key: spki, format: "der", type: "spki" });
+      expect(nodeCrypto.verify(null, Buffer.from("1733500000{\"type\":1}"), pub, Buffer.from(signEd25519(whsec, "1733500000{\"type\":1}"), "hex"))).toBe(true);
+      expect(dashboardDiscordAppId(scope)).toBe(discordApplicationId(sb.publicKey));
+    }
+    // No signing secret yet: no public key, rather than a made-up one.
+    expect(dashboardDiscordKey(connectScope(BASE, CATALOG.find((a) => a.id === "discord")!, { ...sandbox("main"), webhookSecrets: {} }))).toBe("");
   });
 
   it("the Twilio account SID, Google client ID and QuickBooks company ID come from the same formula on both sides", () => {

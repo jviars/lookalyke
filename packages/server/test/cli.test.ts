@@ -707,6 +707,109 @@ describe("the admin token", () => {
 
 /* ------------------------------------------------------------------ */
 
+describe("an API key (lk_api_...)", () => {
+  let srv: RunningServer;
+  let scoped: string;
+  let all: string;
+  beforeAll(async () => {
+    // Sign-in required, as on a public copy: no cookie, no admin token, only the key.
+    srv = await startTestServer({ requireSignIn: true });
+    srv.core.createSandbox({ name: "other" });
+    const make = async (sandbox: string | null) => {
+      const r = await fetch(`${srv.url}/_lookalyke/api/api-keys`, { method: "POST", headers: { authorization: `Bearer ${srv.adminToken}`, "content-type": "application/json" }, body: JSON.stringify({ name: "CLI", sandbox }) });
+      return ((await r.json()) as { key: string }).key;
+    };
+    scoped = await make("main");
+    all = await make(null);
+  });
+  afterAll(() => srv.stop());
+
+  const run = async (argv: string[], env: Record<string, string> = {}) => {
+    const c = capture({ env: { LOOKALYKE_URL: srv.url, ...env } });
+    const code = await runCli(argv, c.io);
+    return { code, out: c.text(), err: c.errText() };
+  };
+
+  it("is read from LOOKALYKE_API_KEY, and drives the key's sandbox with no other setting", async () => {
+    const on = await run(["apps", "on", "linear"], { LOOKALYKE_API_KEY: scoped });
+    expect(on.code, on.err).toBe(0);
+    expect(on.out).toBe("Linear turned on at /linear");
+    expect(srv.core.store.isAppEnabled("main", "linear")).toBe(true);
+    const keys = await run(["keys", "--json"], { LOOKALYKE_API_KEY: scoped });
+    expect(JSON.parse(keys.out)).toMatchObject({ sandbox: "main", secretKey: srv.sandbox.secretKey });
+    expect((await run(["env", "stripe"], { LOOKALYKE_API_KEY: scoped })).out).toContain(srv.sandbox.secretKey);
+    expect((await run(["seed", "load", "busy-spring-week"], { LOOKALYKE_API_KEY: scoped })).code).toBe(0);
+    const paid = await run(["trigger", "stripe", "payment.succeeded"], { LOOKALYKE_API_KEY: scoped });
+    expect(paid.out).toMatch(/^Paid invoice/);
+    const texted = await run(["text", "quo", "--from", "+15555550142", "Running late"], { LOOKALYKE_API_KEY: scoped });
+    expect(texted.code, texted.err).toBe(0);
+    expect((await run(["break", "stripe", "errors", "429"], { LOOKALYKE_API_KEY: scoped })).out).toBe("stripe now answers every call with 429.");
+    expect((await run(["reset"], { LOOKALYKE_API_KEY: scoped })).out).toBe("Everything is back to normal");
+    expect((await run(["activity"], { LOOKALYKE_API_KEY: scoped })).code).toBe(0);
+  });
+
+  it("says which key was accepted in status", async () => {
+    const s = await run(["status"], { LOOKALYKE_API_KEY: scoped });
+    expect(s.out).toContain("Sign-in is required; the API key \u201cCLI\u201d was accepted.");
+    expect(s.out).toContain("The key is for the sandbox main only.");
+    expect(s.out).toContain("Sandbox: main");
+  });
+
+  it("works with --token, which wins over the environment, and LOOKALYKE_API_KEY wins over LOOKALYKE_ADMIN_TOKEN", async () => {
+    const t = await run(["keys", "--json", "--token", scoped], { LOOKALYKE_API_KEY: "lk_api_wrongwrongwrongwrongwrongwrong12", LOOKALYKE_ADMIN_TOKEN: "lk_admin_wrong" });
+    expect(t.code, t.err).toBe(0);
+    // The admin token can list sandboxes; a one-sandbox key can't, so this shows which one was sent.
+    const order = await run(["sandbox", "list"], { LOOKALYKE_API_KEY: scoped, LOOKALYKE_ADMIN_TOKEN: srv.adminToken });
+    expect(order.code).toBe(1);
+    expect((await run(["sandbox", "list"], { LOOKALYKE_ADMIN_TOKEN: srv.adminToken })).code).toBe(0);
+  });
+
+  it("fails with the server's own sentence for what a key can't do", async () => {
+    const list = await run(["sandbox", "list"], { LOOKALYKE_API_KEY: scoped });
+    expect(list.code).toBe(1);
+    expect(list.err).toBe("This API key is for one sandbox, so it can't list or make sandboxes. Make a key for all sandboxes in the dashboard.");
+    const other = await run(["apps", "--sandbox", "other"], { LOOKALYKE_API_KEY: scoped });
+    expect(other.code).toBe(1);
+    expect(other.err).toMatch(/^This API key is for the sandbox "main" only\./);
+    const del = await run(["sandbox", "delete", "other"], { LOOKALYKE_API_KEY: all });
+    expect(del.code).toBe(1);
+    expect(del.err).toMatch(/can't rename or delete a sandbox/);
+  });
+
+  it("a LOOKALYKE_SANDBOX left in the environment doesn't fight a key for one sandbox; --sandbox does", async () => {
+    const r = await run(["keys", "--json"], { LOOKALYKE_API_KEY: scoped, LOOKALYKE_SANDBOX: "other" });
+    expect(r.code, r.err).toBe(0);
+    expect(JSON.parse(r.out).sandbox).toBe("main");
+    // A key for all sandboxes follows it.
+    const a = await run(["keys", "--json"], { LOOKALYKE_API_KEY: all, LOOKALYKE_SANDBOX: "other" });
+    expect(JSON.parse(a.out).sandbox).toBe("other");
+  });
+
+  it("a key for all sandboxes can make one and use it", async () => {
+    const made = await run(["sandbox", "new", "from-cli"], { LOOKALYKE_API_KEY: all });
+    expect(made.code, made.err).toBe(0);
+    expect((await run(["apps", "on", "linear", "--sandbox", "from-cli"], { LOOKALYKE_API_KEY: all })).code).toBe(0);
+    expect(srv.core.store.isAppEnabled("from-cli", "linear")).toBe(true);
+  });
+
+  it("a revoked key gets a plain answer that says where keys come from", async () => {
+    const r = await run(["keys"], { LOOKALYKE_API_KEY: `lk_api_${"z".repeat(32)}` });
+    expect(r.code).toBe(1);
+    expect(r.err).toMatch(/^That API key doesn't work\. It may have been revoked\./);
+    expect(r.err).toMatch(/LOOKALYKE_API_KEY wasn't accepted/);
+    expect(r.err).toMatch(/API keys/);
+  });
+
+  it("the help names it", async () => {
+    const h = capture();
+    await runCli(["help"], h.io);
+    expect(h.text()).toContain("$LOOKALYKE_API_KEY");
+    expect(h.text()).toContain("an API key (lk_api_...");
+  });
+});
+
+/* ------------------------------------------------------------------ */
+
 describe("lookalyke (start) as a process", () => {
   let child: ReturnType<typeof spawn> | null = null;
   afterEach(() => {

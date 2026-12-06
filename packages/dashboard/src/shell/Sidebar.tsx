@@ -1,4 +1,4 @@
-import { CaretDoubleLeft, CaretDown, CaretRight, Lightning, Pulse, SlidersHorizontal, SquaresFour, Stack } from "@phosphor-icons/react";
+import { CaretDoubleLeft, CaretDown, CaretRight, Key, Lightning, Pulse, SlidersHorizontal, SquaresFour, Stack } from "@phosphor-icons/react";
 import * as PO from "@radix-ui/react-popover";
 import { motion, useReducedMotion } from "motion/react";
 import { useEffect, useState, type ReactNode } from "react";
@@ -21,6 +21,8 @@ const NAV = [
   { to: "/apps", label: "Apps", end: false, icon: SquaresFour },
   { to: "/break", label: "Break things", end: false, icon: Lightning },
   { to: "/setup", label: "Setup", end: false, icon: SlidersHorizontal },
+  // Not in the phone's bottom bar (four fit there); on a phone, Setup links to it.
+  { to: "/keys", label: "API keys", end: false, icon: Key, desktopOnly: true },
 ];
 
 const STATUS_WORD: Record<Mode, string> = { normal: "", slow: "Slow", errors: "Errors", down: "Down" };
@@ -195,7 +197,7 @@ export function MobileNavigation() {
         </AccountMenu>
       </header>
       <nav className="mobile-nav" aria-label="Main">
-        {NAV.map(({ to, label, end, icon: Icon }) => {
+        {NAV.filter((n) => !n.desktopOnly).map(({ to, label, end, icon: Icon }) => {
           const active = to === "/" ? pathname === "/" : pathname.startsWith(to) || (to === "/apps" && pathname.startsWith("/services/"));
           return (
             <Link key={to} to={to} className={active ? "is-active" : undefined} aria-current={active ? (end || pathname === to ? "page" : "location") : undefined}>

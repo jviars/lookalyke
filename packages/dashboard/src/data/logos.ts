@@ -9,6 +9,7 @@ import {
   siApple,
   siClerk,
   siCloudflare,
+  siDiscord,
   siGithub,
   siLinear,
   siMeta,
@@ -32,4 +33,5 @@ export const LOGOS: Record<string, { path: string; hex: string }> = {
   square: siSquare,
   apple: siApple,
   mongodb: siMongodb,
+  discord: siDiscord,
 };

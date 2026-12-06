@@ -31,13 +31,19 @@ export interface TokenSource {
 }
 
 /**
- * Where the admin token might be, best first: --token, LOOKALYKE_ADMIN_TOKEN, <data dir>/admin-token, then the file a
- * --memory server leaves in the temp folder. The first two are what the person said; the files are guesses, so a
- * guess that the server turns down is dropped and the next one tried.
+ * Where the token might be, best first: --token (an API key or the admin token), LOOKALYKE_API_KEY,
+ * LOOKALYKE_ADMIN_TOKEN, <data dir>/admin-token, then the file a --memory server leaves in the temp folder. The first
+ * three are what the person said; the files are guesses, so a guess that the server turns down is dropped and the next
+ * one tried.
  */
 export function tokenSources(opts: { token?: string; url: string; dataFlag?: string }, io: Pick<Io, "env" | "cwd">): { explicit: boolean; sources: TokenSource[] } {
-  const given = opts.token ?? io.env.LOOKALYKE_ADMIN_TOKEN;
-  if (given?.trim()) return { explicit: true, sources: [{ token: given.trim(), where: opts.token ? "--token" : "LOOKALYKE_ADMIN_TOKEN" }] };
+  const said: Array<[string | undefined, string]> = [
+    [opts.token, "--token"],
+    [io.env.LOOKALYKE_API_KEY, "LOOKALYKE_API_KEY"],
+    [io.env.LOOKALYKE_ADMIN_TOKEN, "LOOKALYKE_ADMIN_TOKEN"],
+  ];
+  const given = said.find(([t]) => t?.trim());
+  if (given) return { explicit: true, sources: [{ token: given[0]!.trim(), where: given[1] }] };
   const sources: TokenSource[] = [];
   const read = (file: string) => {
     try {
@@ -56,6 +62,8 @@ export function tokenSources(opts: { token?: string; url: string; dataFlag?: str
 export interface ClientOptions {
   url: string;
   sandbox?: string;
+  /** The sandbox came from LOOKALYKE_SANDBOX, not --sandbox: a default, which a key for one sandbox overrides. */
+  sandboxIsDefault?: boolean;
   token?: string;
   dataFlag?: string;
 }
@@ -65,6 +73,8 @@ export class Client {
   private sources: TokenSource[];
   private explicit: boolean;
   private sandbox?: string;
+  private sandboxIsDefault: boolean;
+  private checkedKey = false;
   private doFetch: typeof fetch;
   /** Where the tokens the server turned down came from, for the error. */
   private rejected: string[] = [];
@@ -75,6 +85,7 @@ export class Client {
     this.sources = found.sources;
     this.explicit = found.explicit;
     this.sandbox = opts.sandbox;
+    this.sandboxIsDefault = !!opts.sandboxIsDefault;
     this.doFetch = io.fetch ?? fetch;
   }
 
@@ -98,6 +109,7 @@ export class Client {
 
   /** The same, for a path from the server's root (the public routes outside the API). */
   async raw<T = any>(method: string, pathname: string, body?: unknown): Promise<T> {
+    await this.keySandbox();
     let attempt = 0;
     for (;;) {
       const token = this.sources[0];
@@ -109,6 +121,21 @@ export class Client {
       }
       return this.read<T>(res, token ? [token.where] : this.rejected);
     }
+  }
+
+  /**
+   * An API key for one sandbox only ever acts on that sandbox, and the server refuses a call that names another. So a
+   * sandbox that is only a default (LOOKALYKE_SANDBOX) is dropped when the key is for one sandbox; --sandbox is kept,
+   * and a different one gets the server's own sentence.
+   */
+  private async keySandbox() {
+    if (this.checkedKey) return;
+    this.checkedKey = true;
+    const token = this.sources[0]?.token;
+    if (!this.sandbox || !this.sandboxIsDefault || !token?.startsWith("lk_api_")) return;
+    const res = await this.send("GET", `${API}/session`, undefined, token);
+    const s = (await res.json().catch(() => null)) as { apiKey?: { sandbox: string | null } } | null;
+    if (s?.apiKey?.sandbox) this.sandbox = undefined;
   }
 
   private async send(method: string, pathname: string, body: unknown, token?: string): Promise<Response> {
@@ -147,8 +174,8 @@ export class Client {
     if (res.ok) return data as T;
     const said = typeof data?.error === "string" && data.error ? data.error : `The server answered HTTP ${res.status}.`;
     if (res.status === 401) {
-      const how = "Pass --token, or set LOOKALYKE_ADMIN_TOKEN (the server keeps its token in <data folder>/admin-token).";
-      if (rejected.length) throw new CliError(`${said} The admin token from ${rejected.join(" and ")} wasn't accepted. ${how}`);
+      const how = "Pass --token with an API key (make one in the dashboard, under API keys) or the admin token, or set LOOKALYKE_API_KEY or LOOKALYKE_ADMIN_TOKEN (the server keeps its admin token in <data folder>/admin-token).";
+      if (rejected.length) throw new CliError(`${said} The ${rejected.some((r) => r === "--token" || r === "LOOKALYKE_API_KEY") ? "token" : "admin token"} from ${rejected.join(" and ")} wasn't accepted. ${how}`);
       if (data?.firstRun) throw new CliError(`${said} Nobody has made the owner account yet: open ${this.url} in a browser to create it. ${how}`);
       throw new CliError(`${said} No admin token was found. ${how}`);
     }

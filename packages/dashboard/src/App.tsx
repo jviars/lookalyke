@@ -4,6 +4,7 @@ import { useRouteTitle } from "./lib/useTitle";
 import { Shell } from "./shell/Shell";
 import { Activity } from "./pages/Activity";
 import { Account } from "./pages/Account";
+import { ApiKeys } from "./pages/ApiKeys";
 import { Apps } from "./pages/Apps";
 import { Auth, type AuthMode } from "./pages/Auth";
 import { Break } from "./pages/Break";
@@ -40,6 +41,7 @@ export function App() {
         <Route path="apps" element={<Apps />} />
         <Route path="break" element={<Break />} />
         <Route path="setup" element={<Setup />} />
+        <Route path="keys" element={<ApiKeys />} />
         <Route path="services/:id" element={<Service />} />
         <Route path="services/:id/:part" element={<Service />} />
         <Route path="account" element={<Account />} />

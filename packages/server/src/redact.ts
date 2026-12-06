@@ -3,7 +3,7 @@
  * (and to anything the dashboard shows), so a key can never reach the screen or the database from here.
  */
 const SENSITIVE_KEY = /pass(word)?|secret|(?<!sync)token|api[_-]?key|authorization|cookie|signature|credential|private[_-]?key|client_secret|auth[_-]?token|card\[?_?number|\bcvc\b|\bcvv\b|card_number|\[number\]/i;
-const SECRET_VALUE = /\b(lk_secret_[0-9a-f]{6,}|whsec_[0-9A-Za-z+/=]{8,}|sk_(?:live|test)_[0-9A-Za-z]{8,}|xox[abprs]-[0-9A-Za-z-]{8,}|ghp_[0-9A-Za-z]{20,}|Bearer\s+[0-9A-Za-z._~+/=-]{12,})\b/g;
+const SECRET_VALUE = /\b(lk_secret_[0-9a-f]{6,}|lk_api_[0-9A-Za-z]{8,}|lk_admin_[0-9A-Za-z_-]{8,}|whsec_[0-9A-Za-z+/=]{8,}|sk_(?:live|test)_[0-9A-Za-z]{8,}|xox[abprs]-[0-9A-Za-z-]{8,}|ghp_[0-9A-Za-z]{20,}|Bearer\s+[0-9A-Za-z._~+/=-]{12,})\b/g;
 const MASK = "\u2022\u2022\u2022\u2022";
 
 export function redactString(s: string, extra: string[] = []): string {

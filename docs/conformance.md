@@ -1,6 +1,6 @@
 # API conformance
 
-Lookalyke runs two complementary checks. The server suite tests the behavior of all 27 built-in fakes through
+Lookalyke runs two complementary checks. The server suite tests the behavior of all 28 built-in fakes through
 their local HTTP endpoints, using vendor SDKs where available. The conformance suite observes the same tests
 and compares selected responses and webhook payloads with published API descriptions.
 
@@ -14,17 +14,17 @@ pnpm --filter lookalyke conformance --app stripe --verbose test/apps/stripe.test
 pnpm test:e2e
 ```
 
-Conformance configs cover Cloudflare, Google, Lob, Mailgun, PayPal, Quo, Resend, Square, Stripe, Twilio, and Vercel.
+Conformance configs cover Cloudflare, Discord, Google, Lob, Mailgun, PayPal, Quo, Resend, Square, Stripe, Twilio, and Vercel.
 Each config under `packages/server/test/conformance/apps/` identifies the OpenAPI or discovery documents it uses and
 any checks based on the vendor's written reference. The first run downloads public descriptions into the ignored
-`test/conformance/.cache` directory. Git-hosted descriptions (Stripe, Square, Twilio, Cloudflare, Lob, Resend) use
+`test/conformance/.cache` directory. Git-hosted descriptions (Stripe, Square, Twilio, Cloudflare, Lob, Resend, Discord) use
 fixed commits. Google's discovery documents and the descriptions Vercel, PayPal, Quo and Mailgun serve beside their
 API references are published at addresses whose content can change; each config records the version and the day it
 was downloaded. All API requests in the test scenarios go to local servers.
 
 The checker covers traffic exercised by tests and matched by a config. JSON schemas, handwritten error and media
 checks, and webhook checks apply where configured. Stripe, Resend, and Twilio have webhook payload checks, and
-Google's sign-in answers are checked by hand against its OAuth and OpenID Connect guides. Where a vendor's description
+Google's sign-in answers and Discord's OAuth2 token answers are checked by hand against their OAuth guides. Where a vendor's description
 contradicts itself (a pattern its own examples fail, alternatives that overlap, a required list copied from one
 example), the config repairs it in a `transform` and says why. The server
 and dashboard suites also exercise behavior that response schemas cannot establish, such as retries and sandbox isolation.
@@ -43,8 +43,8 @@ website's service pages show this list (its `src/data/calls.json` is a copy of t
 ## Read the report
 
 The command prints results by app and writes `packages/server/test/conformance/.report/summary.json`. CI requires
-conformance for the six apps whose descriptions are pinned to a commit: Stripe, Square, Twilio, Cloudflare, Lob, and
-Resend. It also runs the full audit of all eleven, flags any new finding and uploads the summary for review.
+conformance for the seven apps whose descriptions are pinned to a commit: Stripe, Square, Twilio, Cloudflare, Lob,
+Resend, and Discord. It also runs the full audit of all twelve, flags any new finding and uploads the summary for review.
 
 - `✗` identifies a mismatch with the operation, HTTP status, field, and example test.
 - `?` identifies an observed route without a matching description. This can indicate missing conformance coverage.
@@ -62,6 +62,7 @@ its reason.
 | App | Description checked against | Response and webhook observations | Unexplained differences |
 | --- | --- | ---: | ---: |
 | Cloudflare | api-schemas `904c543` (2026-11-27) | 129 | 0 |
+| Discord | discord-api-spec `6542300` (2026-11-24) | 144 | 0 |
 | Google | discovery revisions of 2026-11-16 to 11-26; Maps 1.22.5 | 324 | 0 |
 | Lob | lob-openapi `3d9baef` (1.22.0) | 124 | 0 |
 | Mailgun | documentation.mailgun.com, 3.0.0 | 211 | 0 |

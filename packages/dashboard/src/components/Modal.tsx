@@ -6,10 +6,12 @@ interface Props {
   onClose: () => void;
   children: ReactNode;
   actions?: ReactNode;
+  /** Room for long values (an API key and the line to paste into an agent). */
+  wide?: boolean;
 }
 
 /** A small centered dialog. Closes on Escape or a click outside it. */
-export function Modal({ title, onClose, children, actions }: Props) {
+export function Modal({ title, onClose, children, actions, wide }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -20,7 +22,7 @@ export function Modal({ title, onClose, children, actions }: Props) {
 
   return createPortal(
     <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label={title} ref={ref}>
+      <div className={`modal${wide ? " modal--wide" : ""}`} role="dialog" aria-modal="true" aria-label={title} ref={ref}>
         <h2 className="modal__title">{title}</h2>
         <div className="modal__body">{children}</div>
         {actions && <div className="modal__actions">{actions}</div>}

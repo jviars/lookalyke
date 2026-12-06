@@ -382,6 +382,7 @@
   box-shadow: var(--shadow-pop);
   animation: pop-in var(--t-med) var(--ease);
 }
+.modal--wide { width: min(560px, calc(100vw - 32px)); }
 .modal__title { font-size: 16px; line-height: 24px; font-weight: 600; }
 .modal__body { margin-top: 6px; color: var(--text-3); font-size: 13px; line-height: 19px; }
 .modal__body .input { margin-top: 14px; }

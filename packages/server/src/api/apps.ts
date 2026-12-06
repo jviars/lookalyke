@@ -41,6 +41,36 @@ export function mountApps(api: Hono, deps: Deps) {
   const { core } = deps;
   const store = core.store;
 
+  /* ----- what each app is (for scripts and agents; the dashboard has its own catalog) ----- */
+
+  const about = (sb: SandboxRow, def: AppDefinition<any>) => {
+    const parts = core.partsOf(def.id);
+    const off = store.partsOff(sb.id, def.id);
+    return {
+      id: def.id,
+      name: def.name,
+      path: def.path,
+      url: `${core.publicUrl.replace(/\/+$/, "")}${def.path}`,
+      category: def.category,
+      ...(def.summary ? { summary: def.summary } : {}),
+      on: store.isAppEnabled(sb.id, def.id),
+      ...(parts.length ? { parts: parts.map((p) => ({ id: p, name: PART_NAMES[p] ?? p, on: !off.includes(p) })) } : {}),
+      ...(def.phone ? { panel: "phone" as const } : def.inbox ? { panel: "inbox" as const } : {}),
+      triggers: triggersOf(core, sb, def),
+    };
+  };
+
+  api.get("/apps", (c) => {
+    const sb = sandboxOf(c, deps);
+    return c.json([...core.apps.values()].map((def) => about(sb, def)));
+  });
+
+  api.get("/apps/:id", (c) => {
+    const sb = sandboxOf(c, deps);
+    const def = appOf(c, deps);
+    return c.json({ ...about(sb, def), events: def.events ?? [], notes: def.notes ?? [] });
+  });
+
   api.put("/apps/:id", async (c) => {
     const sb = sandboxOf(c, deps);
     const def = appOf(c, deps);

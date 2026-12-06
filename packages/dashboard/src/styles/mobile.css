@@ -302,6 +302,10 @@
   .line__addr, .host, .block__sub, .person-row__email { overflow-wrap: anywhere; }
   .form-row { grid-template-columns: minmax(0, 1fr); }
   .setup .code, .behaves .code { max-width: 100%; }
+  .key-row { align-items: flex-start; }
+  .key-row__used { display: none; }
+  .key-row__used-inline { display: inline; }
+  .key-row__icon { margin-top: 2px; }
 
   /* Overlays must stay reachable in a short viewport or above a safe-area inset. */
   .cpanel, .cpanel.is-top, .cpanel.is-left {

@@ -20,6 +20,9 @@ export const makeId = (prefix: string, len = 12) => `${prefix}_${randomBase62(le
 export const newSecretKey = () => `lk_secret_${randomHex(16)}`;
 export const newPublicKey = () => `lk_public_${randomBase62(12)}`;
 export const newSigningSecret = () => `whsec_${randomHex(32)}`;
+/** A control-API key for scripts and AI agents: lk_api_ + 32 base62. Shown once; only its hash is kept. */
+export const newApiKey = () => `lk_api_${randomBase62(32)}`;
+export const API_KEY_SHAPE = /^lk_api_[0-9A-Za-z]{32}$/;
 
 export const SECRET_KEY_SHAPE = /^lk_secret_[0-9a-f]{8,64}$/;
 export const PUBLIC_KEY_SHAPE = /^lk_public_[0-9A-Za-z]{8,64}$/;

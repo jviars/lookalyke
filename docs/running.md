@@ -101,7 +101,8 @@ Things worth knowing:
 - `break <app> slow 3s` takes `3s`, `500ms` or `3`. `errors` takes a status (400 to 599), or keeps the last one.
 - `--json` prints JSON instead of text, on every command that prints something.
 - Flags every one of these takes: `--url` (default `$LOOKALYKE_URL`, else `$LOOKALYKE_PORT` on 127.0.0.1, else
-  `http://127.0.0.1:4100`), `--sandbox` (default `$LOOKALYKE_SANDBOX`, else the server's own default), `--token`.
+  `http://127.0.0.1:4100`), `--sandbox` (default `$LOOKALYKE_SANDBOX`, else the server's own default), `--token` (an
+  API key or the admin token; see below).
 - Exit codes: `0` done, `1` it didn't work (the server's sentence is printed, or "Lookalyke isn't running at <url>"),
   `2` the command was typed wrong.
 
@@ -118,16 +119,58 @@ npm test
 
 `--memory` saves nothing, so every run starts clean.
 
+### Driving a copy on a server: API keys
+
+On a copy that requires sign-in (one on Railway, or anywhere but 127.0.0.1), the easy way in for a script or an AI
+agent is an **API key**. In the dashboard, open **API keys** (in the sidebar, or from Setup on a phone), press
+**Create key**, name it after who will use it, and choose a sandbox, or **All sandboxes**. The key (`lk_api_...`) is
+shown once, with the address and a line to paste into an agent:
+
+```text
+Lookalyke (fake APIs for testing) is at https://your-copy.example.com. Your key: lk_api_...
+Start by reading https://your-copy.example.com/_lookalyke/api/agent with the header "Authorization: Bearer lk_api_...".
+```
+
+That address answers with a short guide written for an agent: which sandbox the key is for, the `.env` lines for the
+apps that are on, and how to turn apps on, run triggers, text as a customer, break things, reset, load starting data and
+read Activity, with curl and with the command line. The command line takes the key like the admin token:
+
+```bash
+export LOOKALYKE_URL=https://your-copy.example.com
+export LOOKALYKE_API_KEY=lk_api_...
+npx lookalyke status
+npx lookalyke apps on stripe
+npx lookalyke trigger stripe payment.succeeded
+```
+
+What a key may do:
+
+- **A key for one sandbox** drives testing in that sandbox and nothing else: Connect and its keys, apps on and off,
+  settings, triggers, the customer's phone and the test inbox, Break things, starting data and reset, Activity, and
+  where its webhooks go. Naming another sandbox is refused. A `LOOKALYKE_SANDBOX` left in your environment is ignored
+  for such a key; `--sandbox` with another name gets the refusal.
+- **A key for all sandboxes** can do that in any sandbox (`--sandbox`, or the `x-lookalyke-sandbox` header), and can
+  also list sandboxes and make new ones.
+- **No key** can delete, rename or re-key a sandbox, manage people, invites, accounts or API keys, save starting data,
+  or change the allowed webhook hosts. Those stay with people in the dashboard. A command that needs one of them fails
+  with the server's sentence.
+
+Revoking a key in the dashboard stops it on its next request. A key goes with its sandbox when the sandbox is deleted,
+and with the person who made it when they are removed. Only a fingerprint (SHA-256) of a key is kept, so a lost key
+can't be shown again: make a new one.
+
 ### The admin token
 
-Commands are the owner, signed in with a token instead of a password. The server makes one on its first start and keeps
+The fallback, for scripts on the same machine as the server and for anything an API key can't do. Commands are the
+owner, signed in with a token instead of a password. The server makes one on its first start and keeps
 it in `<data folder>/admin-token` (readable only by you). A `--memory` server keeps it in memory and also writes
 `<temp folder>/lookalyke-<port>.admin-token`, removed when it stops. The command line looks for a token in this order:
 
-1. `--token`
-2. `LOOKALYKE_ADMIN_TOKEN`
-3. `<data folder>/admin-token` (the folder is `--data`, `LOOKALYKE_DATA`, or `./.lookalyke`)
-4. `<temp folder>/lookalyke-<port>.admin-token`
+1. `--token` (an API key or the admin token)
+2. `LOOKALYKE_API_KEY`
+3. `LOOKALYKE_ADMIN_TOKEN`
+4. `<data folder>/admin-token` (the folder is `--data`, `LOOKALYKE_DATA`, or `./.lookalyke`)
+5. `<temp folder>/lookalyke-<port>.admin-token`
 
 On a copy that skips sign-in (127.0.0.1) no token is needed. If a token found in a file is turned down, the next place
 is tried, and finally none. A token you gave with `--token` or the environment is never swapped for another.
@@ -203,4 +246,5 @@ keeps 14 days by default. `lookalyke reset` returns the data to its starting poi
 - **"This Lookalyke answers to ..., not ..."** (421). The dashboard answers only to its own host names, to stop other web
   pages from reaching it. Set `LOOKALYKE_PUBLIC_URL` to the address you use, or `LOOKALYKE_ALLOWED_HOSTS` for extra names.
 - **"Lookalyke isn't running at ..."** Nothing is listening at `--url` (or `LOOKALYKE_URL`). Start it, or fix the address.
-- **"Sign in first."** from a command. The server wants its admin token: see above.
+- **"Sign in first."** from a command. The server wants an API key or its admin token: see above.
+- **"That API key doesn't work."** It was revoked, its sandbox was deleted, or it was copied wrong. Make a new one.

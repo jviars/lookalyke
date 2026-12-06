@@ -16,7 +16,7 @@ A copy that other people reach over a network needs an `https://` address, for t
 - **The sign-in cookie is marked `Secure` only on HTTPS.** Lookalyke sets that flag when `LOOKALYKE_PUBLIC_URL` starts
   with `https://`. Over plain http, anyone on the network path can read the cookie and use the session.
 - **Keys and test data stay encrypted on the way.** The dashboard shows sandbox keys and webhook secrets, the CLI sends
-  the admin token, and your app sends request bodies. Over plain http all of that crosses the network readable.
+  the admin token or an API key, and your app sends request bodies. Over plain http all of that crosses the network readable.
 
 Railway gives every public domain an HTTPS address and certificate, with nothing to set up. That is why it is the
 recommended host; [Tailscale](tailscale.md) with `tailscale serve` is another way to get the same on a private network.
@@ -61,16 +61,33 @@ Everything else (apps, seeds, other people, webhook addresses) is in the dashboa
 The volume's folder arrives owned by root on Railway. The image handles that: it starts as root only to make `/data`
 writable for the unprivileged `node` user, then runs as `node`. You don't need `RAILWAY_RUN_UID`.
 
-## Driving it from your computer or CI
+## Driving it from your computer, CI or an AI agent
+
+The easy way: in the dashboard, open **API keys**, press **Create key**, and pick the sandbox it is for (or **All
+sandboxes**). Copy the address and the key it shows (it is shown once), or the ready-made line for an agent:
+
+```text
+Lookalyke (fake APIs for testing) is at https://your-domain.up.railway.app. Your key: lk_api_...
+Start by reading https://your-domain.up.railway.app/_lookalyke/api/agent with the header "Authorization: Bearer lk_api_...".
+```
+
+Paste that into Claude, Claude Code or any agent that can make web requests: the guide at `/_lookalyke/api/agent` tells
+it the rest (which sandbox, the `.env` lines for your app, and how to turn apps on, run triggers, text as a customer,
+break things, reset and read Activity). From a shell or CI:
 
 ```bash
 export LOOKALYKE_URL=https://your-domain.up.railway.app
-export LOOKALYKE_ADMIN_TOKEN=...     # see below
+export LOOKALYKE_API_KEY=lk_api_...
 npx lookalyke keys
 npx lookalyke trigger stripe      # what Stripe can make happen
 ```
 
-The admin token is in the service's volume at `/data/admin-token`. Read it with `railway ssh` (`cat /data/admin-token`),
+A key can't manage people, accounts or other keys, or delete sandboxes; see
+[running.md](running.md#driving-a-copy-on-a-server-api-keys) for exactly what it may do. Revoke it in the dashboard
+when you're done with it.
+
+For anything a key can't do, use the admin token (`LOOKALYKE_ADMIN_TOKEN` on your side, in place of
+`LOOKALYKE_API_KEY`). The admin token is in the service's volume at `/data/admin-token`. Read it with `railway ssh` (`cat /data/admin-token`),
 or set `LOOKALYKE_ADMIN_TOKEN` as a service variable to a value you choose (use a long random one) and use the same
 value on your side. The command line inside the service finds the token itself:
 `railway ssh` then `lookalyke status --url http://127.0.0.1:$PORT`.

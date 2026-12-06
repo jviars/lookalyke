@@ -15,7 +15,8 @@ export function mountPeople(api: Hono, { core, auth }: Deps) {
     if (target.id === caller.person?.id) throw new HttpError(400, "You can't remove yourself.");
     if (target.owner) throw new HttpError(400, "The owner can't be removed.");
     store.deleteAccount(target.id); // their sessions and passkeys go with them
-    core.hub.changedAll("people");
+    store.deleteApiKeysBy(target.id); // and so do the API keys they made: removing someone ends their access
+    core.hub.changedAll("people", "apikeys");
     return c.json({ ok: true });
   });
 

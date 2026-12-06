@@ -46,7 +46,7 @@ describe("bootstrap", () => {
 
   it("lists every app with its triggers, and Break things for every app and part", async () => {
     const b = (await d.get("/bootstrap")).body;
-    expect(b.appsKnown).toHaveLength(27);
+    expect(b.appsKnown).toHaveLength(28);
     const stripe = b.appsKnown.find((a: any) => a.id === "stripe");
     expect(stripe).toMatchObject({ name: "Stripe", path: "/stripe", community: false });
     expect(stripe.triggers.map((t: any) => t.id)).toEqual(["payment.succeeded", "payment.declined", "payout.paid"]);
@@ -60,7 +60,7 @@ describe("bootstrap", () => {
     expect(off.triggers.every((t: any) => t.hint === "")).toBe(true);
     expect(b.behavior.stripe).toEqual({ mode: "normal", delaySec: 3, errorStatus: 500 });
     expect(b.behavior["google:gemini"]).toEqual({ mode: "normal", delaySec: 3, errorStatus: 500 });
-    expect(Object.keys(b.behavior)).toHaveLength(27 + 6);
+    expect(Object.keys(b.behavior)).toHaveLength(28 + 6);
     expect(b.settings.stripe).toEqual({ cardOutcome: "success", cardScope: "next" });
   });
 

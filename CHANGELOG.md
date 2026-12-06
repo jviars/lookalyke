@@ -1,5 +1,56 @@
 # Changelog
 
+## 0.3.0 (December 6, 2026)
+
+- **API keys** for scripts and AI agents. In the dashboard, **API keys** (in the sidebar, and linked from Setup) makes
+  a key (`lk_api_...`) for one sandbox or for all of them. It is shown once, with the address and a line to paste into
+  an agent; only its SHA-256 is kept. Send it as `Authorization: Bearer lk_api_...` to drive a copy that requires
+  sign-in with no browser and no admin token. Revoking it stops it at once; it also goes with its sandbox, and with
+  the person who made it when they are removed.
+- What a key may do is an allowlist, and every other route says 403. A key for one sandbox drives testing there
+  (Connect, apps, settings, triggers, the customer's phone and the inbox, Break things, starting data and reset,
+  Activity, its webhook addresses) and is refused any other sandbox. A key for all sandboxes may also list and make
+  sandboxes. No key can delete, rename or re-key a sandbox, or touch people, invites, accounts, API keys, saved starting
+  data or the allowed webhook hosts. The full list is in [API.md](packages/server/API.md#api-keys).
+- Saved starting data is a copy of a sandbox's records, so a key for one sandbox lists and loads the built-in sets
+  and what was saved from its own sandbox, and nothing saved from another.
+- An open live stream (`/_lookalyke/events`) ends when its API key is revoked, and when its sign-in ends (signing
+  out, or the person being removed), instead of going on delivering until the connection drops.
+- `GET /_lookalyke/api/agent` answers with a short Markdown guide written for an AI agent: the sandbox, the `.env` lines
+  for the apps that are on, and curl and CLI lines for each thing it can do. The tests run its curl lines.
+- `GET /_lookalyke/api/apps` lists every app (path, on or off, parts, triggers), and `GET /_lookalyke/api/apps/:id` adds
+  the app's notes on where it differs from the real service and the webhook events it sends.
+- The command line takes an API key with `--token`, or from `LOOKALYKE_API_KEY` (before `LOOKALYKE_ADMIN_TOKEN`). With a
+  key for one sandbox it acts on that sandbox, and a `LOOKALYKE_SANDBOX` left in the environment no longer gets in the
+  way. `lookalyke status` says which key was accepted.
+- `lk_api_` and `lk_admin_` values are masked in the request log, like the sandbox's secret key.
+- **Discord**, the 28th app (category Social). A bot's REST API v10 at `<address>/discord/api/v10` (and v9, and
+  unversioned): the bot user and application, the Maple Ridge Roofing server with its channels, members and roles,
+  messages with embeds, buttons, select menus, replies, mentions and file attachments, reactions, pins, threads, DMs,
+  typing, slash commands (with bulk overwrite) and webhooks. The sandbox's key is the bot token
+  (`Authorization: Bot <key>`). Errors are Discord's `{ message, code }`, with 50035 `Invalid Form Body` naming the
+  field; ids are real snowflakes; answers carry rate-limit headers. Checked with @discordjs/rest and @discordjs/core,
+  and against Discord's OpenAPI description (210 answers, no unexplained difference).
+- Discord interactions over HTTP: set Webhooks go to to your Interactions Endpoint URL and the triggers send slash
+  commands, button clicks and menu picks, modal submissions and autocomplete, signed with Ed25519 like Discord's (they
+  pass discord-interactions' `verifyKey` with the public key in Connect). Your app's answer, in the HTTP response or
+  through the callback endpoint, is applied: a message, a deferral with followups and edits of the original
+  response, an updated message, a modal, autocomplete choices. An app that answers 202 and then calls the callback
+  endpoint has the rest of the 3 seconds to do it. No answer within 3 seconds is Discord's "This interaction failed". The trigger **Discord verifies your Interactions Endpoint URL** sends a PING and a badly
+  signed PING and says whether Discord would accept the URL.
+- Discord OAuth2: sign in (authorization code with PKCE, refresh, revoke, client credentials) and adding the bot to a
+  server from our own card, with `APPLICATION_AUTHORIZED` sent to the Webhook Events URL an app sets.
+- Discord refuses what Discord refuses: a message that is only whitespace, an edit that would leave a message
+  empty (the message is left as it was), an embed with nothing to show, a malformed or non-http URL in an embed or
+  link button, a color out of range, a `tts` that isn't a boolean, an attachment entry with no file behind it, a
+  cursor or bulk-delete id that isn't a snowflake, and autocomplete choices without a name and value. On someone
+  else's message the bot can only hide or show the embeds (`flags`, with Manage Messages). A webhook the app made
+  always sends its components; another webhook needs `?with_components=true` and can't send buttons or menus.
+  Moving a webhook needs Manage Webhooks in the channel it goes to.
+- Connect for Discord shows the application ID, bot token, the application's public key (64 hex, made from the
+  sandbox's Discord signing secret; the dashboard computes it with @noble/ed25519), client secret, server ID and the
+  server's incoming webhook URL.
+
 ## 0.2.31 (December 6, 2026)
 
 - An app you add in code through [`extraApps`](docs/writing-an-app.md) now shows in the dashboard like a built-in one:

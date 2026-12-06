@@ -56,6 +56,7 @@ async function dispatch(p: Parsed, io: Io): Promise<number> {
     {
       url: flagString(p.flags, "url") ?? io.env.LOOKALYKE_URL ?? (io.env.LOOKALYKE_PORT ? `http://127.0.0.1:${io.env.LOOKALYKE_PORT}` : DEFAULT_URL),
       sandbox: flagString(p.flags, "sandbox") ?? io.env.LOOKALYKE_SANDBOX,
+      sandboxIsDefault: flagString(p.flags, "sandbox") === undefined,
       token: flagString(p.flags, "token"),
       dataFlag: flagString(p.flags, "data"),
     },

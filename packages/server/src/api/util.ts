@@ -2,7 +2,7 @@
 import type { Context } from "hono";
 import type { Auth } from "../auth.js";
 import type { Core } from "../core.js";
-import type { AppDefinition } from "../define-app.js";
+import type { AppDefinition, SeedInfo } from "../define-app.js";
 import { HttpError, notFound } from "../errors.js";
 import type { SandboxRow } from "../store.js";
 
@@ -57,9 +57,20 @@ export function reqBool(b: Record<string, unknown>, key: string, label = key): b
   return v;
 }
 
-/** The sandbox this request is about: the header, `?sandbox=`, the person's last choice, `main`, or the first one. */
+/**
+ * The sandbox this request is about: the header, `?sandbox=`, the person's last choice, `main`, or the first one.
+ * An API key for one sandbox is always about that one: naming another is refused (403), whether it exists or not.
+ */
 export function sandboxOf(c: Context, { core, auth }: Deps): SandboxRow {
   const asked = c.req.header("x-lookalyke-sandbox") ?? c.req.query("sandbox");
+  const key = auth.resolve(c).apiKey;
+  if (key?.sandboxId) {
+    if (asked && asked !== key.sandboxId) throw new HttpError(403, `This API key is for the sandbox "${clip(key.sandboxId)}" only. Leave the sandbox out, or make a key for "${clip(asked)}" or for all sandboxes.`);
+    const own = core.store.getSandbox(key.sandboxId);
+    // Its sandbox's keys go with the sandbox, so this is only a request that raced a delete.
+    if (!own) throw new HttpError(401, "That API key doesn't work. Its sandbox has been deleted.");
+    return own;
+  }
   if (asked) {
     const sb = core.store.getSandbox(asked);
     if (!sb) throw notFound(`There's no sandbox called "${clip(asked)}".`);
@@ -67,6 +78,14 @@ export function sandboxOf(c: Context, { core, auth }: Deps): SandboxRow {
   }
   const last = auth.prefsOf(auth.resolve(c)).lastSandbox;
   return (last ? core.store.getSandbox(last) : null) ?? core.store.getSandbox("main") ?? core.store.listSandboxes()[0] ?? core.ensureMainSandbox();
+}
+
+/**
+ * The starting data this caller may list and load. Saved starting data is a copy of a sandbox's records, so an API key
+ * for one sandbox gets the built-in sets and what was saved from its own sandbox, and nothing saved from another.
+ */
+export function seedsFor(c: Context, { core, auth }: Deps): SeedInfo[] {
+  return core.listSeeds(auth.resolve(c).apiKey?.sandboxId ?? undefined);
 }
 
 /** The app named in the path (`:id`). */

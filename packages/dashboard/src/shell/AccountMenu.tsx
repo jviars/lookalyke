@@ -70,7 +70,7 @@ export function AccountMenu({ collapsed, mobile = false, children }: { collapsed
   const active = sandboxes.find((b) => b.id === activeId) ?? sandboxes[0]!;
   const themeLabel = THEMES.find((t) => t.id === pref)?.label ?? "Dark";
   const ThemeIcon = THEMES.find((t) => t.id === pref)?.icon ?? Moon;
-  const who = admin ? "Admin token" : "This computer";
+  const who = admin ? "Admin token" : session.mode === "apikey" ? "API key" : "This computer";
   const tipLabel = local ? `${who} · ${active.name} sandbox` : me ? `${me.name} · ${active.name} sandbox` : "Account";
 
   return (

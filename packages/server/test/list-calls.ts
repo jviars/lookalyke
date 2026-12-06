@@ -137,6 +137,8 @@ const EDITS: Record<string, Edit> = {
       ["POST", "/app/:appId/endpoint/data/v1/action/:action", "The Data API, which MongoDB retired in 2025: find, findOne, insertOne, insertMany, updateOne, updateMany, deleteOne, deleteMany, aggregate."],
     ],
   },
+  // apps/discord/index.ts answers API v9 and unversioned paths by sending them on to the v10 routes.
+  discord: { detail: ["Every `/api/v10/` call also answers at `/api/v9/` and at `/api/` (unversioned)."] },
   // apps/resend/index.ts refuses the plugin's inbox, and received email is a stub (the fake's notes: not covered).
   resend: { hide: ["GET /inbox", "GET /inbox/:id", "GET /emails/receiving"] },
 };

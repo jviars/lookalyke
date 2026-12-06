@@ -22,7 +22,7 @@ export class ApiError extends Error {
 }
 
 /** Routes that belong to no sandbox. Everything else carries the `x-lookalyke-sandbox` header. */
-const GLOBAL = /^\/(session|auth|account|people|invites|sandboxes|webhook-hosts)(\/|$|\?)/;
+const GLOBAL = /^\/(session|auth|account|people|invites|sandboxes|webhook-hosts|api-keys)(\/|$|\?)/;
 
 export interface CallOptions {
   /** Which sandbox a sandbox-scoped route is about. Default: the one the dashboard is showing. */

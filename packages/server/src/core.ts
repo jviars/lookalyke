@@ -385,8 +385,14 @@ export class Core {
   /* Seeds, reset                                                        */
   /* ------------------------------------------------------------------ */
 
-  listSeeds(): SeedInfo[] {
-    return [...BUILTIN_SEEDS, ...this.store.listSavedSeeds().map((s) => ({ id: s.id, name: s.name, blurb: s.blurb || "Saved from this sandbox.", short: s.blurb || "Saved from this sandbox.", builtin: false }))];
+  /**
+   * The starting data there is to load: the built-in sets, then what people saved. Saved data holds a copy of a
+   * sandbox's records, so `onlyFrom` narrows it to what was saved from that one sandbox (for a caller that may only
+   * see that sandbox).
+   */
+  listSeeds(onlyFrom?: string): SeedInfo[] {
+    const saved = this.store.listSavedSeeds().filter((s) => onlyFrom === undefined || s.sandboxId === onlyFrom);
+    return [...BUILTIN_SEEDS, ...saved.map((s) => ({ id: s.id, name: s.name, blurb: s.blurb || "Saved from this sandbox.", short: s.blurb || "Saved from this sandbox.", builtin: false }))];
   }
 
   /** Wipe an app: its records go back to the starting data, its log is cleared, Break things returns to Normal. */
@@ -442,7 +448,7 @@ export class Core {
     for (const [key, doc] of this.docs) {
       if (key.startsWith(`${sandboxId}\u0000`)) this.persist(sandboxId, key.split("\u0000")[1]!, doc);
     }
-    const seed = this.store.saveSeed(name, "Saved from this sandbox just now.", this.store.allDocs(sandboxId));
+    const seed = this.store.saveSeed(name, "Saved from this sandbox just now.", this.store.allDocs(sandboxId), sandboxId);
     this.store.setActiveSeed(sandboxId, seed.id);
     this.hub.changed(sandboxId, "seeds");
     return seed;

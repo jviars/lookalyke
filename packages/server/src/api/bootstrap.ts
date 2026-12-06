@@ -2,7 +2,7 @@
 import type { Hono } from "hono";
 import { behaviorMap, isCommunity, partsOffList, sandboxDto, settingsMap, triggersOf } from "./dto.js";
 import { sessionBody } from "./session.js";
-import { sandboxOf, type Deps } from "./util.js";
+import { sandboxOf, seedsFor, type Deps } from "./util.js";
 
 export function mountBootstrap(api: Hono, deps: Deps) {
   const { core, auth } = deps;
@@ -16,13 +16,14 @@ export function mountBootstrap(api: Hono, deps: Deps) {
       session: sessionBody(deps, caller),
       address: new URL(core.publicUrl).host,
       publicUrl: core.publicUrl,
-      sandboxes: store.listSandboxes().map((s) => sandboxDto(core, s)),
+      // A key for one sandbox is told about that one only (other sandboxes' keys are not its business).
+      sandboxes: (caller.apiKey?.sandboxId ? [sb] : store.listSandboxes()).map((s) => sandboxDto(core, s)),
       activeSandbox: sb.id,
       enabled: store.enabledApps(sb.id).filter((id) => core.apps.has(id)),
       partsOff: partsOffList(core, sb.id),
       behavior: behaviorMap(core, sb.id),
       settings: settingsMap(core, sb),
-      seeds: core.listSeeds(),
+      seeds: seedsFor(c, deps),
       activeSeed: sb.activeSeed,
       webhookHosts: core.engine.allowedHosts(),
       connected: newest ? { at: newest.at, from: newest.fromAddr ?? "127.0.0.1" } : null,

@@ -334,3 +334,27 @@ test("the admin token (the CLI's way in) acts as the owner, with no person", asy
   await expect(page.getByRole("heading", { name: "Setup", level: 1 })).toBeVisible();
   await ctx.close();
 });
+
+test("an API key made by a signed-in person drives the copy with no cookie, and signing in is still needed for everyone else", async ({ page }) => {
+  await signIn(page);
+  await go(page, "/keys");
+  await page.getByRole("button", { name: "Create key" }).click();
+  await page.getByRole("dialog", { name: "Create an API key" }).getByLabel("Key name").fill("Agent on the build box");
+  await page.getByRole("dialog", { name: "Create an API key" }).getByRole("button", { name: "Create key" }).click();
+  const made = page.getByRole("dialog", { name: "Made “Agent on the build box”" });
+  const key = await made.getByLabel("Key", { exact: true }).inputValue();
+  await made.getByRole("button", { name: "Done" }).click();
+  await expect(page.locator(".key-row", { hasText: "Agent on the build box" })).toContainText(`by ${OWNER.name}`);
+
+  // From outside any browser: the key alone gets in, nothing else does.
+  const call = (path: string, auth?: string) => fetch(`${SIGNIN_URL}/_lookalyke/api${path}`, { headers: auth ? { authorization: `Bearer ${auth}` } : {} });
+  expect((await call("/connect", key)).status).toBe(200);
+  expect((await call("/agent", key)).status).toBe(200);
+  expect((await call("/people", key)).status).toBe(403);
+  expect((await call("/connect")).status).toBe(401);
+
+  await page.locator(".key-row", { hasText: "Agent on the build box" }).getByRole("button", { name: /^Revoke/ }).click();
+  await page.getByRole("button", { name: "Revoke key" }).click();
+  await expect(page.locator(".key-row", { hasText: "Agent on the build box" })).toHaveCount(0);
+  expect((await call("/connect", key)).status).toBe(401);
+});

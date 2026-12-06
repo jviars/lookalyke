@@ -10,6 +10,7 @@ import { accountId as awsAccountId, appClientId as cognitoClientId, identityPool
 import { slackClientId, slackWebhookUrl } from "./apps/slack/ids.js";
 import { microsoftClientId, microsoftTenantId } from "./apps/microsoft/ids.js";
 import { appleKeyId, appleP8, appleServicesId, appleTeamId } from "./apps/apple/keys.js";
+import { discordApplicationId, discordPublicKey, discordWebhookUrl, GUILD_ID as DISCORD_GUILD_ID } from "./apps/discord/ids.js";
 
 export interface ConnectSandbox {
   secretKey: string;
@@ -269,6 +270,20 @@ const CONNECT: Record<string, ConnectDef> = {
     ],
     tryIt: bearer("/api/auth.test"),
     tryNote: listNote('"ok": true', "bot token"),
+  },
+  discord: {
+    fields: [
+      F.address("@discordjs/rest's api option; it adds /v10", { env: "DISCORD_API_URL", suffix: "/api" }),
+      F.text("application-id", "Application ID", { env: "DISCORD_APPLICATION_ID", hint: "Also the client ID; safe in the browser", value: (s) => discordApplicationId(s.sandbox.publicKey) }),
+      F.secretKey("Bot token", "DISCORD_BOT_TOKEN", "Sent as: Authorization: Bot \u2026"),
+      F.text("public-key", "Public key", { env: "DISCORD_PUBLIC_KEY", hint: "Checks the Ed25519 signature on interactions", value: (s) => discordPublicKey(s.sandbox.webhookSecrets.discord ?? "") }),
+      F.text("client-secret", "Client secret", { env: "DISCORD_CLIENT_SECRET", hint: "Server only", secret: true, value: (s) => s.sandbox.secretKey }),
+      F.text("guild-id", "Server ID", { env: "DISCORD_GUILD_ID", hint: "Maple Ridge Roofing, where the bot is", value: () => DISCORD_GUILD_ID }),
+      F.text("incoming-webhook", "Incoming webhook URL", { env: "DISCORD_WEBHOOK_URL", hint: "A secret: posts to #jobs as \u201cJob board\u201d", secret: true, value: (s) => discordWebhookUrl(s.appUrl, s.sandbox.secretKey) }),
+      F.webhooks("discord", "Interactions Endpoint URL", "Slash commands, button clicks and modals are sent here"),
+    ],
+    tryIt: (s) => `curl ${s.appUrl}/api/v10/users/@me \\\n  -H "Authorization: Bot ${s.sandbox.secretKey}"`,
+    tryNote: listNote("The bot's user", "bot token"),
   },
 };
 

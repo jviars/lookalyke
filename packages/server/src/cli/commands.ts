@@ -53,7 +53,7 @@ const noExtra = (ctx: Ctx, n: number, usage: string) => {
 /* ---------------------------------------------------------------------- */
 
 async function status(ctx: Ctx) {
-  const session = await ctx.client.call<{ version?: string; address?: string; publicUrl?: string; mode?: string; requireSignIn?: boolean; firstRun?: boolean }>("GET", "/session");
+  const session = await ctx.client.call<{ version?: string; address?: string; publicUrl?: string; mode?: string; requireSignIn?: boolean; firstRun?: boolean; apiKey?: { name: string; sandbox: string | null } }>("GET", "/session");
   let enabled: string[] | null = null;
   let sandbox: string | null = null;
   try {
@@ -66,10 +66,11 @@ async function status(ctx: Ctx) {
   if (ctx.json) return printJson(ctx, { up: true, url: ctx.client.url, ...session, sandbox, apps: enabled });
   const lines = [`Lookalyke${session.version ? ` ${session.version}` : ""} is running at ${session.publicUrl ?? ctx.client.url}`];
   if (session.firstRun && session.requireSignIn) lines.push("No owner account yet: the first visit to the dashboard creates it.");
-  else if (session.requireSignIn) lines.push(session.mode === "admin" ? "Sign-in is required; the admin token was accepted." : "Sign-in is required.");
+  else if (session.requireSignIn) lines.push(session.mode === "admin" ? "Sign-in is required; the admin token was accepted." : session.apiKey ? `Sign-in is required; the API key \u201c${session.apiKey.name}\u201d was accepted.` : "Sign-in is required.");
   else lines.push("Sign-in is off (this machine only).");
+  if (session.apiKey) lines.push(session.apiKey.sandbox ? `The key is for the sandbox ${session.apiKey.sandbox} only.` : "The key works in every sandbox.");
   if (sandbox) lines.push(`Sandbox: ${sandbox}`);
-  lines.push(enabled ? `Apps on: ${enabled.length ? enabled.join(", ") : "none"}` : "Apps on: not shown without the admin token (pass --token).");
+  lines.push(enabled ? `Apps on: ${enabled.length ? enabled.join(", ") : "none"}` : "Apps on: not shown without an API key or the admin token (pass --token).");
   for (const l of lines) ctx.io.out(l);
 }
 

@@ -18,6 +18,7 @@ import { APP_BY_ID, CATALOG, setAddedApps, type AddedApp } from "./catalog";
 import { createPasskey, getPasskey, passkeyErrorMessage, type CreationOptionsJSON, type RequestOptionsJSON } from "./webauthn";
 import type {
   ActivityEvent,
+  ApiKey,
   AppId,
   CardOutcome,
   CardScope,
@@ -79,6 +80,8 @@ export interface State {
   activeSandbox: string;
   people: Person[];
   invites: Invite[];
+  /** API keys (never the keys themselves). Null until the API keys page has asked. */
+  apiKeys: ApiKey[] | null;
   webhookHosts: string[];
   session: Session;
   /** Per-person preferences (saved with the account, or on the server for local and admin callers). */
@@ -124,6 +127,7 @@ function blank(phase: Phase): State {
     activeSandbox: "",
     people: [],
     invites: [],
+    apiKeys: null,
     webhookHosts: [],
     session: { mode: "anonymous", person: null, hasPassword: false, passkeys: [] },
     prefs: { sidebarCollapsed: null },
@@ -391,7 +395,7 @@ function applyBootstrap(b: Bootstrap, mode: "full" | "refresh") {
 
 /** Re-ask for everything this sandbox shows, and for every lazy panel that was opened. */
 function resync() {
-  const slices = ["apps", "behavior", "seeds", "activity", "sandboxes", "webhooks", "people", ...Object.keys(APP_BY_ID).map((id) => `app:${id}`)];
+  const slices = ["apps", "behavior", "seeds", "activity", "sandboxes", "webhooks", "people", "apikeys", ...Object.keys(APP_BY_ID).map((id) => `app:${id}`)];
   void refreshSlices(slices);
 }
 
@@ -507,6 +511,8 @@ async function refreshSlices(slices: string[]) {
       Promise.all([get<Person[]>("/people"), get<Invite[]>("/invites")]).then(([people, invites]) => alive() && set((s) => ({ people, invites: mergeInvites(s.invites, invites) }))),
     );
   }
+  // A sandbox that goes takes its API keys with it.
+  if ((has("apikeys") || has("sandboxes")) && state.apiKeys) jobs.push(loaders.apiKeys());
   for (const s of slices) if (s.startsWith("app:")) jobs.push(refreshApp(s.slice(4)));
   await Promise.allSettled(jobs);
 }
@@ -566,6 +572,14 @@ const loaders = {
     const g = gen;
     const r = await get<TriggerDef[]>(`/apps/${seg(appId)}/triggers`);
     if (g === gen) set((s) => ({ triggers: { ...s.triggers, [appId]: r } }));
+  },
+  /** API keys belong to no sandbox, so a sandbox switch doesn't drop them. */
+  apiKeys: async () => {
+    try {
+      set({ apiKeys: await get<ApiKey[]>("/api-keys") });
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 401)) fail(e);
+    }
   },
 };
 
@@ -1078,6 +1092,33 @@ export const actions = {
     }
   },
 
+  /* ----- API keys ----- */
+  loadApiKeys() {
+    return loaders.apiKeys();
+  },
+  /** Makes a key. The answer is the only time the key itself is seen: the caller shows it once. */
+  async createApiKey(name: string, sandbox: string | null): Promise<ApiKey | null> {
+    try {
+      const made = await post<ApiKey>("/api-keys", { name: name.trim(), sandbox });
+      const { key: _shownOnce, ...kept } = made;
+      set((s) => ({ apiKeys: [kept, ...(s.apiKeys ?? []).filter((k) => k.id !== made.id)] }));
+      return made;
+    } catch (e) {
+      fail(e);
+      return null;
+    }
+  },
+  async revokeApiKey(id: string) {
+    const k = state.apiKeys?.find((x) => x.id === id);
+    try {
+      await del(`/api-keys/${seg(id)}`);
+      set((s) => ({ apiKeys: (s.apiKeys ?? []).filter((x) => x.id !== id) }));
+      if (k) actions.toast(`Revoked \u201c${k.name}\u201d`);
+    } catch (e) {
+      fail(e);
+    }
+  },
+
   /* ----- People and invites ----- */
   async createInvite(): Promise<Invite | null> {
     try {
@@ -1174,7 +1215,7 @@ export const selectors = {
   partsOn: (s: State, appId: AppId) => (APP_BY_ID[appId]?.parts ?? []).filter((p) => !s.partsOff.includes(`${appId}:${p.id}`)),
   /** Only a signed-in account has a person, People and a Sign out; local and admin callers act as the owner. */
   isAccount: (s: State) => s.session.mode === "account",
-  /** "This computer", "Admin token", or the person's name. */
-  accountName: (s: State) => (s.session.mode === "local" ? "This computer" : s.session.mode === "admin" ? "Admin token" : (s.session.person?.name ?? "")),
+  /** "This computer", "Admin token", "API key", or the person's name. */
+  accountName: (s: State) => (s.session.mode === "local" ? "This computer" : s.session.mode === "admin" ? "Admin token" : s.session.mode === "apikey" ? "API key" : (s.session.person?.name ?? "")),
   baseUrl: (s: State) => s.publicUrl || `http://${s.address}`,
 };

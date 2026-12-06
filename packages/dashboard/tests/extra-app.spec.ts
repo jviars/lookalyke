@@ -11,7 +11,7 @@ test("an app added in code gets a card, a sidebar entry, a service page and Conn
   await extra.go(page, "/apps", { box });
 
   // On the Apps page under its own category, with its summary, off in a new sandbox. Nothing marks it or warns.
-  await expect(page.getByRole("button", { name: /^All 28$/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^All 29$/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /^Work tools 3$/ })).toBeVisible();
   await page.getByLabel("Find an app").fill("acme");
   await expect(page.getByRole("heading", { name: /All apps 1/ })).toBeVisible();

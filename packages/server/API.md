@@ -3,7 +3,7 @@
 This is the contract between the server (`packages/server/src/api/*`, `src/auth.ts`), the dashboard
 (`packages/dashboard/src/data/store.ts`) and the CLI (`packages/server/src/cli.ts`). DTO shapes are the
 dashboard's own types in `packages/dashboard/src/data/types.ts` (`ActivityEvent`, `Sandbox`, `Phone`, `Email`,
-`SavedCollection`, `SeedInfo`, `Person`, `Invite`, `Session`, `ServiceBehavior`). Where this file and those types
+`SavedCollection`, `SeedInfo`, `Person`, `Invite`, `ApiKey`, `Session`, `ServiceBehavior`). Where this file and those types
 disagree, change this file. Everything is JSON. Times are milliseconds since the epoch.
 
 Base path: `/_lookalyke/api`. Live stream: `/_lookalyke/events`. Both answer only to the copy's own host names
@@ -11,7 +11,7 @@ Base path: `/_lookalyke/api`. Live stream: `/_lookalyke/events`. Both answer onl
 
 ## Who is calling
 
-Three kinds of caller, checked by `Auth.resolve(c)` in `src/auth.ts`:
+Four kinds of caller, checked by `Auth.resolve(c)` in `src/auth.ts`:
 
 1. **Local**: the server is bound to loopback and sign-in is off (`config.requireSignIn === false`) and the request
    comes from a loopback address to a loopback `Host`, with no `X-Forwarded-For`/`Forwarded`/`X-Real-IP` header (a proxy in
@@ -26,8 +26,13 @@ Three kinds of caller, checked by `Auth.resolve(c)` in `src/auth.ts`:
    (0600), removed on stop. `start()` returns it as `RunningServer.adminToken`. An admin-token caller acts as the owner
    but has no person (`session.person === null`, `mode: "admin"`). The token is only read from the `Authorization`
    header, never from a URL.
+4. **API key** (scripts, AI agents): `Authorization: Bearer lk_api_<32 base62>`, made in the dashboard (see
+   [API keys](#api-keys)). Looked up by its SHA-256; only the hash is kept. `mode: "apikey"`, no person, and
+   `session.apiKey = { name, sandbox }` (`sandbox` null for a key for all sandboxes). A key may call only the routes on
+   its allowlist; every other route answers 403. Only read from the `Authorization` header, never from a URL. An
+   unknown or revoked `lk_api_` key answers `401 { "error": "That API key doesn't work. It may have been revoked. ..." }`.
 
-Everything below needs one of the three except the routes marked **public**. A refused call answers
+Everything below needs one of the four except the routes marked **public**. A refused call answers
 `401 { "error": "Sign in first." }` (with `"firstRun": true` while no account exists yet).
 
 Errors are `{ "error": "<plain English sentence>" }` with the right status (400 bad input, 401, 403, 404, 409 taken,
@@ -39,11 +44,15 @@ Sandbox-scoped routes read the sandbox from the header `x-lookalyke-sandbox: <id
 it is the person's last chosen sandbox (stored in their prefs, `lastSandbox`), else `main`, else the first one.
 Unknown sandbox -> 404.
 
+An API key for one sandbox always acts on that sandbox: naming any other (existing or not) answers
+`403 { "error": "This API key is for the sandbox \"main\" only. ..." }`. A key for all sandboxes has no prefs: with no
+header it acts on `main`, else the first sandbox.
+
 ## Session and sign-in
 
 | Route | Body -> answer |
 |---|---|
-| **public** `GET /session` | -> `Session` + `{ firstRun, requireSignIn, version, address, publicUrl }`. Never 401: this is how the dashboard learns whether to show sign-in or first-run. `Session` = `{ mode: "local"\|"account"\|"admin"\|"anonymous", person: Person\|null, hasPassword, passkeys: [{id,label,addedAt}], prefs: { sidebarCollapsed: boolean\|null, lastSandbox?: string } }`; `person` is `null` unless a person is signed in. `firstRun` is true only for an anonymous caller while no account exists. An anonymous caller gets default `prefs`. Every sign-in route below answers with this same body. |
+| **public** `GET /session` | -> `Session` + `{ firstRun, requireSignIn, version, address, publicUrl }`. Never 401: this is how the dashboard learns whether to show sign-in or first-run. `Session` = `{ mode: "local"\|"account"\|"admin"\|"apikey"\|"anonymous", person: Person\|null, hasPassword, passkeys: [{id,label,addedAt}], prefs: { sidebarCollapsed: boolean\|null, lastSandbox?: string }, apiKey?: { name, sandbox: string\|null } }` (`apiKey` only for an API-key caller, whose `prefs` are always the defaults); `person` is `null` unless a person is signed in. `firstRun` is true only for an anonymous caller while no account exists. An anonymous caller gets default `prefs`. Every sign-in route below answers with this same body. |
 | **public** `POST /auth/first-run` | `{ name?, email, password }` -> `Session`, sets the cookie. Only while there are zero accounts, else 409. The first account is the owner. Password min 10 chars. `name` may be left out (the sign-in screen only asks for email and password): it becomes the part of the email before the `@`. Emails are lower-cased. |
 | **public** `POST /auth/sign-in` | `{ email, password }` -> `Session`. Rate limited (`AttemptLimiter`: 8 per 10 min per ip+email, and 60 per 10 min per ip). Same error and same work (a scrypt hash is computed either way) for an unknown email and a wrong password. Signing in again replaces this browser's old session. |
 | **public** `POST /auth/sign-out` | -> `{ ok: true }`, clears the cookie, deletes the session. Never fails, so it also clears a stale cookie. |
@@ -59,7 +68,7 @@ Unknown sandbox -> 404.
 | `PATCH /account/prefs` | `{ sidebarCollapsed?: boolean\|null, lastSandbox?: string }` -> prefs (`lastSandbox` must exist, else 404). In local/admin mode prefs are kept in the `meta` table under `local_prefs`. |
 
 `/account/passkeys/*`, `PATCH /account` and `POST /account/password` need a signed-in person: with the admin token or in local
-mode they answer 403 ("This needs a signed-in account..."). `PATCH /account/prefs` works for every caller. A passkey
+mode they answer 403 ("This needs a signed-in account..."). `PATCH /account/prefs` works for every caller but an API key. A passkey
 challenge works once, also when the try failed.
 
 `Person` = `{ id, name, email, owner?: true, lastSeen: string }` where `lastSeen` is a short phrase ("just now",
@@ -70,7 +79,7 @@ challenge works once, also when the try failed.
 | Route | Answer |
 |---|---|
 | `GET /people` | `Person[]` |
-| `DELETE /people/:id` | `{ ok: true }`. Refuses the owner and yourself (400); 404 for an unknown id. Deletes their sessions and passkeys. Any signed-in person may remove a non-owner. |
+| `DELETE /people/:id` | `{ ok: true }`. Refuses the owner and yourself (400); 404 for an unknown id. Deletes their sessions, passkeys and the API keys they made. Any signed-in person may remove a non-owner. |
 | `GET /invites` | `Invite[]` = `{ id, token, createdBy, expiresAt }` for unused, unexpired ones. The token is shown here (it is the link). Only its hash is stored, so after creation the token is **not recoverable**: `token` is `""` for invites listed later, and the dashboard shows only the ones it created this session. |
 | `POST /invites` | -> `Invite` with the token (201). Valid 7 days. `createdBy` is the person's name, "This computer" in local mode, "The command line" with the admin token. |
 | `DELETE /invites/:id` | `{ ok: true }` (404 when it is already gone) |
@@ -84,7 +93,7 @@ challenge works once, also when the try failed.
   session: Session,                       // same as GET /session
   address: string,                        // "127.0.0.1:4100" (host:port people use, no scheme)
   publicUrl: string,                      // "http://127.0.0.1:4100"
-  sandboxes: Sandbox[],                   // every sandbox, with keys, webhookSecrets, webhookTargets
+  sandboxes: Sandbox[],                   // every sandbox, with keys, webhookSecrets, webhookTargets (for an API key for one sandbox: that one only)
   activeSandbox: string,
   enabled: string[],                      // app ids that are on, in sidebar order: the default ten in their sidebar order, then the others in the order they were turned on
   partsOff: string[],                     // "google:maps"
@@ -96,19 +105,20 @@ challenge works once, also when the try failed.
   connected: { at: number; from: string } | null,   // newest request that came from the user's app
   counts: Record<string, number>,         // requests in the last 24 hours per app id, and "google:gemini" per part (requests only; webhook deliveries are rows in `events`)
   events: ActivityEvent[],                // newest first, 500 max (Activity DTO; see src/activity.ts)
-  appsKnown: Array<{ id: string; name: string; path: string; category: string; summary?: string; panel?: "phone" | "inbox"; community: boolean; triggers: Array<{id,label,hint}> }>,   // all 27 apps, and any added through extraApps (the only ones with community: true; the dashboard draws those from category, summary and panel); a hint is read from the app's records, and is "" for an app that is off
+  appsKnown: Array<{ id: string; name: string; path: string; category: string; summary?: string; panel?: "phone" | "inbox"; community: boolean; triggers: Array<{id,label,hint}> }>,   // all 28 apps, and any added through extraApps (the only ones with community: true; the dashboard draws those from category, summary and panel); a hint is read from the app's records, and is "" for an app that is off
   people?: Person[], invites?: Invite[]   // only for account sessions
 }
 ```
 
-`GET /_lookalyke/events?sandbox=<id>` is Server-Sent Events (same auth as the API; `EventSource` sends the cookie).
+`GET /_lookalyke/events?sandbox=<id>` is Server-Sent Events (same auth as the API; `EventSource` sends the cookie; an API
+key may open it for its own sandbox, and another sandbox is 403).
 Events:
 
 | event | data |
 |---|---|
 | `hello` | `{ sandbox, at }` once on connect (after a `retry: 3000` line), then a `: ping` comment every 20 s (`LOOKALYKE_SSE_PING_MS` changes it, for tests) |
 | `activity` | one `ActivityDto`/`ActivityEvent` (a request or a webhook delivery, new or updated: replace the row with the same `id`) |
-| `state` | `{ slices: string[] }` which slices changed. Slices: `apps`, `behavior`, `seeds`, `sandboxes`, `activity` (a clear or a reset), `webhooks` (target, hosts), `app:<id>` (that app's records, phones, inbox, settings changed), `people`. `sandboxes`, `people` and the webhook hosts go to every open stream, not just one sandbox's. The dashboard refetches only what it shows. A stream stays connected when its sandbox is renamed. An unknown `?sandbox=` is a 404 and a missing sign-in a 401 (JSON, as for the API). |
+| `state` | `{ slices: string[] }` which slices changed. Slices: `apps`, `behavior`, `seeds`, `sandboxes`, `activity` (a clear or a reset), `webhooks` (target, hosts), `app:<id>` (that app's records, phones, inbox, settings changed), `people`, `apikeys` (a key was made or revoked). `sandboxes`, `people`, `apikeys` and the webhook hosts go to every open stream, not just one sandbox's. The dashboard refetches only what it shows. A stream stays connected when its sandbox is renamed. An unknown `?sandbox=` is a 404 and a missing sign-in a 401 (JSON, as for the API). |
 
 ## Sandbox-scoped routes
 
@@ -118,6 +128,8 @@ Events:
 | `DELETE /activity` | -> `{ ok: true, message: "Activity cleared" }` clears this sandbox's log (the dashboard's "Clear") |
 | `POST /deliveries/:id/resend` | send one webhook delivery again now -> `{ message }`, the text of the outcome, after waiting up to 10 s: "Your app answered 200" / "Your app answered 500" / "Couldn't reach your app" / "Didn't send it. host:port isn't on the allowed list." / "Still sending. Check Activity in a moment." / the waiting sentence (below, "The webhook relay") when it goes through `lookalyke listen` and none is connected. Always 200 when the delivery is in this sandbox, else 404. |
 | `POST /activity/:id/resend` | same for a webhook Activity row (its id is the delivery id); 400 for a request row |
+| `GET /apps` | every app, for scripts and agents (the dashboard has its own catalog): `[{ id, name, path, url, category, summary?, on, parts?: [{ id, name, on }], panel?: "phone"\|"inbox", triggers: [{ id, label, hint }] }]` |
+| `GET /apps/:id` | one app, as above, plus `events: string[]` (the webhook events it sends) and `notes: string[]` (where the fake differs from the real service) |
 | `PUT /apps/:id` | `{ on: boolean }` -> `{ enabled: string[], message }` ("Stripe turned on at /stripe", "Stripe turned off"). Unknown app 404. Turning an app on also clears the "Turn on" ask on requests that were turned away while it was off. |
 | `PUT /apps/:id/parts/:part` | `{ on: boolean }` -> `{ partsOff: string[], message }` (`partsOff` is the same list as in bootstrap, across all apps; "Google Maps turned off") |
 | `PUT /behavior/:key` | `{ mode?: "normal"\|"slow"\|"errors"\|"down", delaySec?: 0..60, errorStatus?: 400..599 }` (`key` = app or `app:part`; setting an app sets its parts) -> `{ behavior }`, the whole map, as in bootstrap |
@@ -140,7 +152,7 @@ Events:
 | `POST /seeds` | `{ name? }` saves what is there now as starting data -> `SeedInfo` (no name: "My data N"; a blank name is 400; the same name replaces the earlier save) |
 | `PUT /apps/:id/webhook-target` | `{ url: string }` ("" clears) -> `{ target: string }` ("" when cleared). The URL must be http/https; the allowlist is checked on send, not here. |
 | `POST /apps/:id/webhook-secret/rotate` | -> `{ secret }` |
-| `GET /connect/:app` | `{ appId, appName, appPath, fields: Array<{ id, part?, label, hint?, env?, secret, changeInSetup, value }>, env: string, tryIt: string, tryNote: string, usesSharedUrl: boolean }`, real values (the dashboard masks them; copy copies the real one): the dashboard's `ResolvedConnect` plus `env`. Fields of a Google part that is off are left out. Built by `src/connect.ts`; `test/connect.test.ts` checks it against the dashboard's catalog for all 27 apps, and runs every `tryIt` against the real fake. |
+| `GET /connect/:app` | `{ appId, appName, appPath, fields: Array<{ id, part?, label, hint?, env?, secret, changeInSetup, value }>, env: string, tryIt: string, tryNote: string, usesSharedUrl: boolean }`, real values (the dashboard masks them; copy copies the real one): the dashboard's `ResolvedConnect` plus `env`. Fields of a Google part that is off are left out. Built by `src/connect.ts`; `test/connect.test.ts` checks it against the dashboard's catalog for all 28 apps, and runs every `tryIt` against the real fake. |
 | `GET /connect` | `{ apps: ConnectDto[], env: string }`: the same for every app that is on, in sidebar order, and one `.env` text for all of them (`lookalyke env --all`) |
 
 ## Global (not sandbox-scoped)
@@ -167,6 +179,43 @@ looks its key up). `lkt_<sandbox>_...` tokens an app issued for OAuth are signed
 requests turned away by Break things "Down" are folded into one per service ("Cloudflare is set to Down, so 2 requests were turned
 away"), and stay folded after Bring back up (without attention or action).
 
+## API keys
+
+For scripts and AI agents, so a copy that requires sign-in can be driven with no browser and no admin token
+(`src/api/keys.ts`). Made, listed and revoked by local, account and admin-token callers; an API key can't do any of it.
+
+| Route | Body -> answer |
+|---|---|
+| `GET /api-keys` | `ApiKey[]` newest first: `{ id, name, sandbox: string\|null, hint: "lk_api_abcd\u2026wxyz", createdAt, createdBy, lastUsedAt: number\|null }`. Never the key. `createdBy` is a person's name, "This computer" (local) or "The command line" (admin token). `lastUsedAt` is written at most once a minute. |
+| `POST /api-keys` | `{ name (1-60 characters), sandbox: id \| null }` -> `ApiKey` plus `key` (201). The only time the key is ever shown: only its SHA-256 and the hint (first and last 4 of its random part) are stored. `sandbox` is required (null = all sandboxes); an unknown sandbox is 404. At most 100 keys (400). |
+| `DELETE /api-keys/:id` | `{ ok: true }`; the key stops on its next request. 404 when it is already gone. |
+| `GET /agent` | `text/markdown`: a short guide written for an AI agent holding a key: what Lookalyke is, the address, the sandbox, the `.env` lines for the apps that are on (as `GET /connect`), and curl and CLI lines for each thing on the key's list. Never contains the API key. Works for every caller. `test/agent-guide.test.ts` runs its curl lines. |
+
+A key's sandbox is in the `api_keys` table with `on delete cascade`: deleting the sandbox deletes its keys, and
+renaming it moves them. Removing a person deletes the keys they made. An open live stream ends when its key is
+revoked (and an account's when its sign-in ends): each event is checked against the store before it is written.
+
+**What a key may call.** Checked by `keyGate` right after the sign-in check, against an allowlist; every other route
+under `/_lookalyke/api` answers `403 { "error": "An API key can't ..." }`, routes added later included, until they are
+added to the list (`test/api-keys.test.ts` walks Hono's own route list to keep it so). A path that is no route at all
+is the usual 404. The **public** routes above answer an API key like anyone else.
+
+- A key for **one sandbox**, for that sandbox only: `GET /agent`, `GET /connect`, `GET /connect/:app`, `GET /bootstrap`
+  (with only its own sandbox in `sandboxes`), `GET /apps`, `GET /apps/:id`, `PUT /apps/:id`, `PUT /apps/:id/parts/:part`,
+  `GET|PUT /apps/:id/settings`, `GET /apps/:id/data`, `GET /apps/:id/triggers`, `POST /apps/:id/triggers/:trigger`,
+  the phone routes (`GET|POST /apps/:id/phones`, `PATCH|DELETE /apps/:id/phones/:phoneId`, `POST .../messages`,
+  `POST .../read`), `GET /apps/:id/inbox`, `PUT /behavior/:key`, `POST /apps/:id/bring-up`, `GET /seeds`,
+  `POST /seeds/:id/load`, `POST /apps/:id/reset`, `POST /reset`, `GET|DELETE /activity`, `POST /deliveries/:id/resend`,
+  `POST /activity/:id/resend`, `PUT /apps/:id/webhook-target`, `POST /apps/:id/webhook-secret/rotate`,
+  `GET /webhook-hosts`. Also the live stream for its sandbox. Saved starting data is a copy of a sandbox's records, so
+  `GET /seeds`, `seeds` in `GET /bootstrap` and `POST /seeds/:id/load` give it the built-in sets and what was saved
+  from its own sandbox; a set saved from another sandbox is a 404.
+- A key for **all sandboxes**: the same, in any sandbox, plus `GET /sandboxes` and `POST /sandboxes`.
+- **No key**: `/account*`, `/people*`, `/invites*`, `/api-keys*`, `PATCH`/`DELETE /sandboxes/:id`,
+  `POST /sandboxes/:id/rotate-keys`, `POST /seeds` (saved starting data is server-wide), `POST /webhook-hosts` and
+  `DELETE /webhook-hosts/:host` (server-wide, and the guard against webhooks reaching private networks). The relay
+  routes take the sandbox's secret key, never an API key.
+
 ## The webhook relay (`lookalyke listen`)
 
 A hosted copy can't reach an app on someone's own machine, so a webhook whose address is loopback or private (`localhost`,
@@ -191,7 +240,9 @@ carrying back to waiting. A listener that doesn't report within 30 s counts as a
 ## Secrets
 
 - The keys and webhook secrets travel in these answers (the dashboard needs them for Connect and Setup), so every
-  route above needs a session, admin token or local mode. Never put them in a URL (header or body only).
+  route above needs a session, the admin token, an API key or local mode. Never put them in a URL (header or body only).
+- API keys and the admin token are only read from the `Authorization` header. `lk_api_` and `lk_admin_` values are
+  masked in the request log like `lk_secret_`.
 - Activity DTOs are already redacted. Never add a secret to the log.
 
 ## Demo mode

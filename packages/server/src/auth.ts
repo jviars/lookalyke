@@ -2,8 +2,9 @@
  * Who is calling the dashboard's API, and how people get in: cookie sessions, the first owner, password sign-in,
  * invites, passkeys, local mode, and the admin token the CLI uses.
  *
- * Three kinds of caller (see API.md): `local` (this machine, sign-in off), `account` (a cookie session) and `admin`
- * (Authorization: Bearer lk_admin_...). Anything else is `anonymous` and is turned away with 401.
+ * Four kinds of caller (see API.md): `local` (this machine, sign-in off), `account` (a cookie session), `admin`
+ * (Authorization: Bearer lk_admin_...) and `apikey` (Authorization: Bearer lk_api_..., made in the dashboard, for scripts
+ * and AI agents; what it may do is in src/api/keys.ts). Anything else is `anonymous` and is turned away with 401.
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -18,13 +19,17 @@ import { Passkeys } from "./passkeys.js";
 import { AttemptLimiter, clientIp } from "./security.js";
 import type { AccountRow } from "./store.js";
 
-export type AuthMode = "local" | "account" | "admin" | "anonymous";
+export type AuthMode = "local" | "account" | "admin" | "apikey" | "anonymous";
 
 export interface Caller {
   mode: AuthMode;
   person: AccountRow | null;
   /** The hash of the cookie this caller used (account mode), so "sign out the others" can spare it. */
   tokenHash: string | null;
+  /** The API key this caller used (apikey mode): which one, and the sandbox it is for (null: every sandbox). */
+  apiKey?: { id: string; name: string; sandboxId: string | null };
+  /** An `lk_api_` key was sent and is not one Lookalyke has (never made, or revoked). */
+  badKey?: true;
 }
 
 export interface Person {
@@ -43,6 +48,8 @@ export interface Prefs {
 export interface SessionDto {
   mode: AuthMode;
   person: Person | null;
+  /** apikey mode only: the key's name and its sandbox (null: every sandbox). */
+  apiKey?: { name: string; sandbox: string | null };
   hasPassword: boolean;
   passkeys: Array<{ id: string; label: string; addedAt: number }>;
   prefs: Prefs;
@@ -53,6 +60,8 @@ const SESSION_MS = 30 * 24 * 3600_000;
 /** A session's expiry slides forward, but only when at least this much of it has been used (so reads do not write). */
 const SLIDE_AFTER_MS = 3600_000;
 const INVITE_MS = 7 * 24 * 3600_000;
+/** An API key's "last used" is written at most this often, so a busy agent does not write on every call. */
+const KEY_TOUCH_MS = 60_000;
 export const MIN_PASSWORD = 10;
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -184,6 +193,15 @@ export class Auth {
   private lookup(c: Context): Caller {
     const bearer = /^Bearer\s+(\S+)$/i.exec(c.req.header("authorization") ?? "")?.[1];
     if (bearer && safeEqual(bearer, this.adminToken)) return { mode: "admin", person: null, tokenHash: null };
+    // An API key is looked up by its SHA-256, so what is compared is a hash the caller can't steer, never the key.
+    // Only ever from the Authorization header: a key in a URL would end up in logs and browser history.
+    if (bearer?.startsWith("lk_api_")) {
+      const key = this.core.store.findApiKey(sha256(bearer));
+      if (!key) return { mode: "anonymous", person: null, tokenHash: null, badKey: true };
+      const t = Date.now();
+      if (!key.lastUsedAt || t - key.lastUsedAt >= KEY_TOUCH_MS) this.core.store.touchApiKey(key.id, t);
+      return { mode: "apikey", person: null, tokenHash: null, apiKey: { id: key.id, name: key.name, sandboxId: key.sandboxId } };
+    }
 
     const cookie = getCookie(c, SESSION_COOKIE);
     if (cookie) {
@@ -203,10 +221,21 @@ export class Auth {
     return { mode: "anonymous", person: null, tokenHash: null };
   }
 
-  /** Middleware: anyone who is not local, signed in or holding the admin token gets 401. */
+  /**
+   * Is the sign-in this caller came with still good? For an answer that stays open (the live stream): an API key that
+   * has since been revoked, or a session that has ended, must stop being served.
+   */
+  stillValid(caller: Caller): boolean {
+    if (caller.apiKey) return !!this.core.store.getApiKey(caller.apiKey.id);
+    if (caller.mode === "account") return !!caller.tokenHash && !!this.core.store.sessionInfo(caller.tokenHash);
+    return true;
+  }
+
+  /** Middleware: anyone who is not local, signed in, or holding the admin token or an API key gets 401. */
   require(): MiddlewareHandler {
     return async (c, next) => {
       const caller = this.resolve(c);
+      if (caller.badKey) throw new HttpError(401, "That API key doesn't work. It may have been revoked. Make a new one in the dashboard, under API keys.");
       if (caller.mode === "anonymous") throw this.signInFirst();
       await next();
     };
@@ -241,6 +270,8 @@ export class Auth {
   }
 
   prefsOf(caller: Caller): Prefs {
+    // An API key has no preferences of its own, and is not told this computer's (they name sandboxes).
+    if (caller.mode === "apikey") return { sidebarCollapsed: null };
     const raw = caller.person ? caller.person.prefs : this.localPrefs();
     return { sidebarCollapsed: typeof raw.sidebarCollapsed === "boolean" ? raw.sidebarCollapsed : null, ...(typeof raw.lastSandbox === "string" ? { lastSandbox: raw.lastSandbox } : {}) };
   }
@@ -271,6 +302,7 @@ export class Auth {
       passkeys: caller.person ? store.listPasskeys(caller.person.id).map((p) => ({ id: p.id, label: p.label, addedAt: p.createdAt })) : [],
       // Strangers are not told this computer's preferences (they name sandboxes).
       prefs: caller.mode === "anonymous" ? { sidebarCollapsed: null } : this.prefsOf(caller),
+      ...(caller.apiKey ? { apiKey: { name: caller.apiKey.name, sandbox: caller.apiKey.sandboxId } } : {}),
     };
   }
 
@@ -363,17 +395,22 @@ export class Auth {
   /* Invites                                                             */
   /* ------------------------------------------------------------------ */
 
-  /** What an invite says it was made by: a person's name, or where it came from when there is no person. */
+  /** What an invite or API key says it was made by: a person's name, or where it came from when there is no person. */
   creatorLabel(createdBy: string | null): string {
     if (createdBy === "admin") return "The command line";
     if (createdBy === "local" || !createdBy) return "This computer";
     return this.core.store.getAccount(createdBy)?.name ?? "Someone who has left";
   }
 
+  /** Who to record as having made something: the person, else "admin" or "local". */
+  creatorOf(caller: Caller): string {
+    return caller.person?.id ?? (caller.mode === "admin" ? "admin" : "local");
+  }
+
   createInvite(caller: Caller): { id: string; token: string; createdBy: string; expiresAt: number } {
     const token = randomToken(24);
     const expiresAt = Date.now() + INVITE_MS;
-    const by = caller.person?.id ?? (caller.mode === "admin" ? "admin" : "local");
+    const by = this.creatorOf(caller);
     const id = this.core.store.createInvite(sha256(token), by, expiresAt);
     return { id, token, createdBy: this.creatorLabel(by), expiresAt };
   }

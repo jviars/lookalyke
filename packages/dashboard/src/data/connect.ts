@@ -13,8 +13,13 @@
  *
  * so none of them can disagree. Values are always the real ones; masking is only ever done at display time.
  */
+import * as ed from "@noble/ed25519";
+import { sha512 } from "@noble/hashes/sha2.js";
 import type { AppDef, Sandbox } from "./types";
 import { deriveHex, sha256Hex } from "../lib/ids";
+
+// Connect is drawn synchronously, so Ed25519 gets a synchronous SHA-512 (@noble/ed25519 v3 asks for one).
+ed.hashes.sha512 = sha512;
 
 /** What a field's `value` function can read: the address Lookalyke is on, and the active sandbox. */
 export interface ConnectScope {
@@ -169,6 +174,28 @@ export function slackClientId(s: ConnectScope): string {
 
 /** The sandbox's incoming webhook URL; its last part is made one-way from the SECRET key, as Slack treats the URL as a secret. */
 export const slackWebhookUrl = (s: ConnectScope) => `${s.appUrl}/services/T07MAPLE01/B07MRBOT001/${deriveHex(`slack-webhook:${s.sandbox.secretKey}`, 24)}`;
+
+/**
+ * Discord (packages/server/src/apps/discord/ids.ts). The application id is a snowflake from 2024-03-11T16:20:00Z whose
+ * low 22 bits come from the public key; the public key is the Ed25519 key whose 32-byte seed is SHA-256 of
+ * `discord-ed25519:` + the sandbox's Discord signing secret; the server's webhook URL ends in a token made one-way
+ * from the secret key.
+ */
+const DISCORD_EPOCH = BigInt(1420070400000);
+export const discordApplicationId = (s: ConnectScope) => (((BigInt(Date.parse("2024-03-11T16:20:00Z")) - DISCORD_EPOCH) << BigInt(22)) | BigInt(parseInt(deriveHex(`discord-app:${s.sandbox.publicKey}`, 6), 16) & 0x3fffff)).toString();
+export const DISCORD_GUILD_ID = ((BigInt(Date.parse("2024-03-04T15:00:00Z")) - DISCORD_EPOCH) << BigInt(22) | BigInt(0x10001)).toString();
+const DISCORD_WEBHOOK_ID = ((BigInt(Date.parse("2024-06-03T12:00:00Z")) - DISCORD_EPOCH) << BigInt(22) | BigInt(0x50001)).toString();
+const hexBytes = (hex: string) => Uint8Array.from(hex.match(/../g)!.map((b) => parseInt(b, 16)));
+export function discordPublicKey(s: ConnectScope): string {
+  const whsec = s.sandbox.webhookSecrets.discord ?? "";
+  if (!whsec) return "";
+  const pub = ed.getPublicKey(hexBytes(sha256Hex(`discord-ed25519:${whsec}`)));
+  return Array.from(pub, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+export function discordWebhookUrl(s: ConnectScope): string {
+  const r = deriveHex(`discord-webhook-seed:${s.sandbox.secretKey}`, 40);
+  return `${s.appUrl}/api/webhooks/${DISCORD_WEBHOOK_ID}/${r}${deriveHex(`discord-token:${s.sandbox.secretKey}:${DISCORD_WEBHOOK_ID}:${r}`, 28)}`;
+}
 
 /** The sandbox's 12-digit AWS account id (packages/server/src/apps/aws/util.ts `accountId`). */
 export const awsAccountId = (s: ConnectScope) => (BigInt(`0x${deriveHex(`aws-account:${s.sandbox.publicKey}`, 16)}`) % BigInt(10) ** BigInt(12)).toString().padStart(12, "0");

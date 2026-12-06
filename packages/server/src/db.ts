@@ -59,6 +59,17 @@ create table if not exists sandboxes (
   created_at integer not null,
   last_used integer
 );
+-- API keys for scripts and AI agents (lk_api_...). Only the SHA-256 of a key is kept; sandbox_id null means every sandbox.
+create table if not exists api_keys (
+  id text primary key,
+  name text not null,
+  key_hash text not null unique,
+  hint text not null,
+  sandbox_id text references sandboxes(id) on delete cascade,
+  created_by text,
+  created_at integer not null,
+  last_used_at integer
+);
 create table if not exists sandbox_apps (
   sandbox_id text not null references sandboxes(id) on delete cascade,
   app_id text not null,
@@ -93,7 +104,8 @@ create table if not exists saved_seeds (
   name text not null,
   blurb text not null default '',
   data text not null,
-  created_at integer not null
+  created_at integer not null,
+  sandbox_id text
 );
 
 create table if not exists requests (
@@ -177,6 +189,9 @@ export function openDb({ dataDir }: DbOptions): Db {
   // Columns added after a table was first made: `create table if not exists` leaves an older table as it was.
   const cols = new Set((db.prepare("pragma table_info(deliveries)").all() as Array<{ name: string }>).map((c) => c.name));
   if (!cols.has("via")) db.exec("alter table deliveries add column via text");
+  // Which sandbox a piece of starting data was saved from (null for ones saved before this was recorded).
+  const seedCols = new Set((db.prepare("pragma table_info(saved_seeds)").all() as Array<{ name: string }>).map((c) => c.name));
+  if (!seedCols.has("sandbox_id")) db.exec("alter table saved_seeds add column sandbox_id text");
   return db;
 }
 
