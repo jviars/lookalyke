@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/railway.md"><img src="https://railway.com/button.svg" alt="Deploy on Railway"></a>
+  <a href="https://railway.com/deploy/lookalyke"><img src="https://railway.com/button.svg" alt="Deploy on Railway"></a>
 </p>
 
 <p align="center">
@@ -50,7 +50,7 @@ npx lookalyke
 
 ### Share one copy on Railway (recommended)
 
-Railway gives your team one Lookalyke at an `https://` address, with persistent storage and owner sign-in. Make a service from this repository, add a volume at `/data`, generate a public domain, and set `LOOKALYKE_PUBLIC_URL=https://${{RAILWAY_PUBLIC_DOMAIN}}`. The [Railway guide](docs/railway.md) has every step.
+Railway gives your team one Lookalyke at an `https://` address, with persistent storage and owner sign-in. Open the [Lookalyke template](https://railway.com/deploy/lookalyke) and choose **Deploy Now**: it makes the service from this repository with a volume at `/data`, a public domain and `LOOKALYKE_PUBLIC_URL` set. Open the address as soon as it deploys, because the first visit creates the owner account. The [Railway guide](docs/railway.md) has the steps to do it by hand.
 
 A shared copy should be on HTTPS: passkey sign-in only works there, the sign-in cookie is marked `Secure` only there, and sandbox keys and test data cross the network encrypted ([why HTTPS matters](docs/railway.md#why-https-matters-for-a-shared-copy)). Webhooks still reach the app on your laptop through `npx lookalyke listen`, with no tunnel.
 

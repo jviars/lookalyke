@@ -36,7 +36,8 @@ restart on failure up to five times. The health route needs no sign-in and answe
 
 ## Steps
 
-These are the steps to make the service by hand, and the steps a published template would do for you.
+The [Lookalyke template](https://railway.com/deploy/lookalyke) does steps 1 to 4 for you: open it, choose **Deploy Now**,
+then go on from step 5. These are the steps to make the service by hand.
 
 1. Make a **new project** for it. Don't put it next to something you care about (see "Limits" below).
 2. **New service** from this GitHub repository. Railway reads `railway.json` and builds the `Dockerfile`.
