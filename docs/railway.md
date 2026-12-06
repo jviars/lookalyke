@@ -1,9 +1,26 @@
 # Running Lookalyke on Railway
 
-A copy on Railway is for a team that wants one shared address for its test services, or for CI that can't run Docker.
-If you work alone, run it on your own computer instead ([running.md](running.md)); it is simpler and nothing leaves the machine.
+Railway is the recommended way to give a team one shared Lookalyke: one address for everyone's test services, with
+HTTPS from the start. It also suits CI that can't run Docker. If you work alone, running it on your own computer is
+simpler and nothing leaves the machine ([running.md](running.md)).
 
 Never point a live app at Lookalyke, and don't load real customer data. A copy on Railway is on the public internet.
+
+## Why HTTPS matters for a shared copy
+
+On your own computer Lookalyke is reached at `127.0.0.1`, which browsers already treat as secure, and sign-in is off.
+A copy that other people reach over a network needs an `https://` address, for three reasons:
+
+- **Passkeys only work on HTTPS.** Browsers allow passkey sign-in on `https://` pages and on `localhost`, nowhere else.
+  On a plain `http://` team address, people can sign in with a password only.
+- **The sign-in cookie is marked `Secure` only on HTTPS.** Lookalyke sets that flag when `LOOKALYKE_PUBLIC_URL` starts
+  with `https://`. Over plain http, anyone on the network path can read the cookie and use the session.
+- **Keys and test data stay encrypted on the way.** The dashboard shows sandbox keys and webhook secrets, the CLI sends
+  the admin token, and your app sends request bodies. Over plain http all of that crosses the network readable.
+
+Railway gives every public domain an HTTPS address and certificate, with nothing to set up. That is why it is the
+recommended host; [Tailscale](tailscale.md) with `tailscale serve` is another way to get the same on a private network.
+The fakes themselves don't care: your app can call them, and they can send webhooks, over http or https.
 
 ## The shape of it
 
@@ -59,9 +76,11 @@ value on your side. The command line inside the service finds the token itself:
 
 ## Webhooks: what can reach what
 
-- Lookalyke on Railway **cannot reach an app on your laptop**. `localhost` there is the Railway container. For webhooks
-  to a laptop, give the app a public address (a tunnel, a preview deployment) and add that host to
-  `LOOKALYKE_ALLOWED_WEBHOOK_HOSTS`; or run Lookalyke on your laptop instead.
+- **Webhooks to an app on your laptop**: run `npx lookalyke listen --url https://your-domain.up.railway.app --key
+  <sandbox secret key>` where the app runs. Lookalyke on Railway can't reach `localhost` on your laptop (`localhost` there
+  is the Railway container), so the listener connects out to it and carries each webhook down to your app, signature and
+  bytes unchanged, with no tunnel. Keep your app's usual `http://localhost:3000/...` address as the webhook target. See
+  [connecting-an-app.md](connecting-an-app.md#webhooks-to-your-own-machine-lookalyke-listen).
 - An app in the **same Railway project** can be called, and can call Lookalyke, over Railway's private network:
   `http://<service>.railway.internal:<port>`. Add `<service>.railway.internal:<port>` to the allowed webhook hosts. In an
   environment created before 16 October 2025 the private network is IPv6 only; for your app to reach Lookalyke that way,

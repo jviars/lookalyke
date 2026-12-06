@@ -19,7 +19,8 @@ tailscale serve --bg 4100
 
 Anyone in your tailnet who the policy lets reach that machine can now open https://my-laptop.tail1234.ts.net. The first
 visit creates the owner account; invite the others from the dashboard. `tailscale serve status` shows what is shared and
-`tailscale serve reset` stops it.
+`tailscale serve reset` stops it. Serving over HTTPS is what lets passkeys work and marks the sign-in cookie `Secure`
+([why HTTPS matters](railway.md#why-https-matters-for-a-shared-copy)).
 
 Three settings carry this, and they belong together:
 

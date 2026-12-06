@@ -2,7 +2,7 @@
 
 **Develop against third-party APIs you can control.**
 
-Lookalyke runs 27 stateful service emulators on one local server. Create a Stripe customer, reply from a Twilio test phone, or make a Resend email bounce. See the requests and webhooks in one dashboard, then replay the same flows in your tests.
+Lookalyke runs 27 stateful service emulators on one server, on your computer or shared by your team. Create a Stripe customer, reply from a Twilio test phone, or make a Resend email bounce. See the requests and webhooks in one dashboard, then replay the same flows in your tests.
 
 [Quickstart](#quickstart) · [Supported services](#supported-services) · [Connect your app](docs/connecting-an-app.md) · [API conformance](docs/conformance.md)
 
@@ -10,24 +10,39 @@ Lookalyke runs 27 stateful service emulators on one local server. Create a Strip
 
 ## Quickstart
 
-You’ll need **Node.js 22.14 or later** and **pnpm 12**. From this checkout, run:
+### Share one copy on Railway (recommended)
+
+Railway gives your team one Lookalyke at an `https://` address, with persistent storage and owner sign-in. Make a service from this repository, add a volume at `/data`, generate a public domain, and set `LOOKALYKE_PUBLIC_URL=https://${{RAILWAY_PUBLIC_DOMAIN}}`. The [Railway guide](docs/railway.md) has every step.
+
+A shared copy should be on HTTPS: passkey sign-in only works there, the sign-in cookie is marked `Secure` only there, and sandbox keys and test data cross the network encrypted ([why HTTPS matters](docs/railway.md#why-https-matters-for-a-shared-copy)). Webhooks still reach the app on your laptop through `npx lookalyke listen`, with no tunnel.
+
+### Run it on your computer
+
+You’ll need **Node.js 22.14 or later**:
 
 ```sh
-pnpm install --frozen-lockfile
-pnpm build
-node packages/server/dist/cli.js --memory --demo
+npx lookalyke --memory --demo
 ```
 
-Open [127.0.0.1:4100](http://127.0.0.1:4100) to explore a sample day of activity. Select a service and open **Connect** for its endpoint, sandbox keys, and a sample request. Run the CLI without flags to start with an empty sandbox and keep its data in `.lookalyke/`.
+Open [127.0.0.1:4100](http://127.0.0.1:4100) to explore a sample day of activity. Select a service and open **Connect** for its endpoint, sandbox keys, and a sample request. Run `npx lookalyke` without flags to start with an empty sandbox and keep its data in `.lookalyke/`.
+
+Or run it in Docker, built straight from this repository:
+
+```sh
+docker build -t lookalyke https://github.com/jviars/lookalyke.git
+docker run -p 127.0.0.1:4100:4100 -v lookalyke:/data lookalyke
+```
+
+The container turns sign-in on, so the first visit creates the owner account. See [running.md](docs/running.md#in-docker).
 
 ![Stripe’s Connect panel showing the local endpoint, masked credentials, and webhook setup.](docs/images/connect.png)
 
 ### Make your first request
 
-With Lookalyke running, open another terminal in this checkout and create a customer through the Stripe emulator:
+With Lookalyke running, open another terminal and create a customer through the Stripe emulator:
 
 ```sh
-key=$(node packages/server/dist/cli.js keys --json |
+key=$(npx lookalyke keys --json |
   node -p 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).secretKey')
 
 curl --fail-with-body -u "$key:" \
@@ -63,7 +78,7 @@ Each service has its own path under the server’s address. A sandbox key can au
 
 ## Run it in tests or CI
 
-Use the CLI to configure a running server, or [install the packaged library](docs/releasing.md#build-and-verify) in a test project and start it from your code. An in-memory instance starts with fresh data, and `port: 0` lets the OS pick a free port.
+Use the CLI to configure a running server, or install the library in a test project (`npm install --save-dev lookalyke`) and start it from your code. An in-memory instance starts with fresh data, and `port: 0` lets the OS pick a free port.
 
 ```js
 import { start } from "lookalyke";
@@ -91,7 +106,15 @@ Community apps can be added in code through [`extraApps`](docs/writing-an-app.md
 
 ## Development
 
-Run these commands from the repository root:
+To run it from this checkout you’ll also need **pnpm 12**:
+
+```sh
+pnpm install --frozen-lockfile
+pnpm build
+node packages/server/dist/cli.js --memory --demo
+```
+
+Run these checks from the repository root:
 
 ```sh
 pnpm typecheck

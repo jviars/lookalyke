@@ -21,6 +21,10 @@ To try a packaged build before publishing, see [Build and verify](releasing.md#b
 On 127.0.0.1 sign-in is skipped: anything on this machine is you. Bind to any other address, or give it a public
 address that isn't this machine's, and sign-in turns on. The first visit then creates the owner account.
 
+For a copy your team shares, [Railway](railway.md) is the recommended host. Give a shared copy an `https://` address:
+passkeys only work on HTTPS, the sign-in cookie is marked `Secure` only there, and keys and test data cross the network
+encrypted ([why HTTPS matters](railway.md#why-https-matters-for-a-shared-copy)).
+
 ### Start flags
 
 | Flag | What it does |
@@ -66,6 +70,7 @@ The dashboard is found in this order: `--dashboard-dir`, `LOOKALYKE_DASHBOARD_DI
 The other commands talk to a copy that is already running, over HTTP, so tests, scripts and agents can drive it.
 
 ```bash
+lookalyke listen --url https://... --key lk_secret_...  # bring a hosted copy's webhooks to the app on this machine
 lookalyke status                                  # is it up, where, which apps are on
 lookalyke apps                                    # every app and whether it is on
 lookalyke apps on quo                             # turn apps on or off (also: apps off stripe resend)
@@ -87,6 +92,8 @@ lookalyke help
 
 Things worth knowing:
 
+- `listen` runs on your own machine, next to your app, against a copy on a server: see
+  [Webhooks to your own machine](connecting-an-app.md#webhooks-to-your-own-machine-lookalyke-listen).
 - Extra flags after `trigger <app> <trigger>` become the trigger's parameters. `--invoice in_1043` sends
   `{ "invoice": "in_1043" }`. Run `trigger <app>` to see an app's triggers.
 - `text` finds the customer's phone by number, or adds it, then sends the message as that customer. It works for apps

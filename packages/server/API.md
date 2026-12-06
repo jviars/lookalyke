@@ -161,7 +161,7 @@ where `active` is "had a request in the last 5 minutes", `listening` the machine
 (present only while one is connected; a change sends the `sandboxes` slice), `webhookSecrets`/`webhookTargets` are maps app id -> value
 (only for apps with a signing secret / a target set; the server fills `webhookSecrets` for every app that signs, or whose Connect panel
 shows a signing secret). `empties` is present only when true. Rotating keys stops the old secret and public key at once (every request
-looks its key up); `lkt_<sandbox>_...` tokens an app issued for OAuth are tied to the sandbox rather than to a key and keep working.
+looks its key up). `lkt_<sandbox>_...` tokens an app issued for OAuth are signed with the sandbox's secret key, so rotating ends them too.
 
 `ActivityEvent.action.kind` is `"resend"`, `"bringUp"` or `"turnOn"` (a request that was turned away because its app is off). Rows for
 requests turned away by Break things "Down" are folded into one per service ("Cloudflare is set to Down, so 2 requests were turned

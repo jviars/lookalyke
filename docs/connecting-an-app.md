@@ -172,8 +172,6 @@ app runs instead of opening a tunnel:
 
 ```sh
 npx lookalyke listen --url https://your-lookalyke.example.com --key lk_secret_...
-# from a checkout, until the package is on npm:
-node packages/server/dist/cli.js listen --url https://your-lookalyke.example.com --key lk_secret_...
 ```
 
 It connects out to Lookalyke (nothing has to reach in), and every webhook for an address on your own machine or network
