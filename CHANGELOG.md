@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.1
+## 0.2.1 (December 5, 2026)
 
 Fixes from a release audit of 0.2.0. Changes an app can notice:
 

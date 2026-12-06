@@ -10,7 +10,7 @@ Run from the repository root:
 ```bash
 pnpm install --frozen-lockfile
 pnpm release:pack
-sh scripts/smoke-package.sh artifacts/lookalyke-0.2.0.tgz
+sh scripts/smoke-package.sh artifacts/lookalyke-0.2.1.tgz
 ```
 
 The smoke test installs the tarball into a temporary npm project. It checks the installed CLI and library,
@@ -24,10 +24,10 @@ Use the same tarball that passed the install smoke test. Confirm the GitHub repo
 for the project, then publish from that npm account.
 
 ```bash
-npm publish --dry-run ./artifacts/lookalyke-0.2.0.tgz
-npm publish ./artifacts/lookalyke-0.2.0.tgz --access public
+npm publish --dry-run ./artifacts/lookalyke-0.2.1.tgz
+npm publish ./artifacts/lookalyke-0.2.1.tgz --access public
 ```
 
-Tag the verified source commit `v0.2.0` and use the [changelog](../CHANGELOG.md) for the GitHub Release. Verify
-the public install with `npx lookalyke@0.2.0 version` from a clean directory. A browser launch with
-`npx lookalyke@0.2.0 --memory --demo` should open the dashboard at `http://127.0.0.1:4100`.
+Tag the verified source commit `v0.2.1` and use the [changelog](../CHANGELOG.md) for the GitHub Release. Verify
+the public install with `npx lookalyke@0.2.1 version` from a clean directory. A browser launch with
+`npx lookalyke@0.2.1 --memory --demo` should open the dashboard at `http://127.0.0.1:4100`.
