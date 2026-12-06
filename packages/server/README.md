@@ -7,12 +7,12 @@ and sandbox keys in development and tests.
 ## Quickstart
 
 ```bash
-npx lookalyke --memory --demo
+npx lookalyke
 ```
 
 Open `http://127.0.0.1:4100` and select an app's **Connect** tab for its base URL, keys, and a sample request.
-Run `npx lookalyke` for a persistent sandbox with SQLite storage, or run `npx lookalyke help` for CLI commands.
-Lookalyke requires Node.js 22.14 or later.
+Your sandbox's data stays in `.lookalyke/` between runs. Run `npx lookalyke --memory --demo` to look around with
+sample data first (nothing is saved), or `npx lookalyke help` for CLI commands. Lookalyke requires Node.js 22.14 or later.
 
 To give your team one shared copy, [deploy it on Railway](https://github.com/jviars/lookalyke/blob/main/docs/railway.md):
 Railway gives it an HTTPS address, which passkey sign-in needs and which keeps keys and sign-in cookies encrypted

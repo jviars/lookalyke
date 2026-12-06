@@ -28,10 +28,10 @@
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
-Try it in one command, with sample data and a day of sample activity:
+Run it with one command (Node.js 22.14 or later), then open [127.0.0.1:4100](http://127.0.0.1:4100):
 
 ```sh
-npx lookalyke --memory --demo
+npx lookalyke
 ```
 
 ![Lookalyke's Activity dashboard showing demo API requests, webhook deliveries, and actions for triggering test events.](docs/images/dashboard.png)
@@ -59,10 +59,10 @@ A shared copy should be on HTTPS: passkey sign-in only works there, the sign-in 
 You’ll need **Node.js 22.14 or later**:
 
 ```sh
-npx lookalyke --memory --demo
+npx lookalyke
 ```
 
-Open [127.0.0.1:4100](http://127.0.0.1:4100) to explore a sample day of activity. Select a service and open **Connect** for its endpoint, sandbox keys, and a sample request. Run `npx lookalyke` without flags to start with an empty sandbox and keep its data in `.lookalyke/`.
+Open [127.0.0.1:4100](http://127.0.0.1:4100), select a service and open **Connect** for its endpoint, sandbox keys, and a sample request. Your sandbox's data stays in `.lookalyke/` between runs. To look around first, run `npx lookalyke --memory --demo`: the dashboard fills with a sample day of activity, and nothing is saved.
 
 Or run it in Docker, built straight from this repository:
 
