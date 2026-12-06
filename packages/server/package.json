@@ -19,9 +19,15 @@
   ],
   "keywords": [
     "api",
+    "api-mock",
     "emulator",
+    "fake",
     "integration-testing",
     "mock-server",
+    "openai",
+    "stripe",
+    "testing",
+    "twilio",
     "webhooks"
   ],
   "publishConfig": {

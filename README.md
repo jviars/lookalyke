@@ -1,12 +1,50 @@
-# Lookalyke
+<p align="center">
+  <img src="packages/dashboard/public/favicon.svg" width="72" height="72" alt="">
+</p>
 
-**Develop against third-party APIs you can control.**
+<h1 align="center">Lookalyke</h1>
 
-Lookalyke runs 27 stateful service emulators on one server, on your computer or shared by your team. Create a Stripe customer, reply from a Twilio test phone, or make a Resend email bounce. See the requests and webhooks in one dashboard, then replay the same flows in your tests.
+<p align="center">
+  <strong>Lookalikes of Stripe, Twilio, OpenAI and 24 more APIs, for building and testing your app.</strong><br>
+  Real HTTP, your real SDKs, signed webhooks and failures on demand, with no accounts and no real money or messages.
+</p>
 
-[Quickstart](#quickstart) · [Supported services](#supported-services) · [Connect your app](docs/connecting-an-app.md) · [API conformance](docs/conformance.md)
+<p align="center">
+  <a href="https://www.npmjs.com/package/lookalyke"><img src="https://img.shields.io/npm/v/lookalyke?color=2f9e6a" alt="npm version"></a>
+  <a href="https://github.com/jviars/lookalyke/actions/workflows/ci.yml"><img src="https://github.com/jviars/lookalyke/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0"></a>
+  <img src="https://img.shields.io/badge/node-%E2%89%A522.14-339933" alt="Node.js 22.14 or later">
+</p>
+
+<p align="center">
+  <a href="docs/railway.md"><img src="https://railway.com/button.svg" alt="Deploy on Railway"></a>
+</p>
+
+<p align="center">
+  <a href="https://lookalyke.dev">Website</a> ·
+  <a href="https://lookalyke.dev/docs/">Docs</a> ·
+  <a href="#quickstart">Quickstart</a> ·
+  <a href="#supported-services">Services</a> ·
+  <a href="CHANGELOG.md">Changelog</a>
+</p>
+
+Try it in one command, with sample data and a day of sample activity:
+
+```sh
+npx lookalyke --memory --demo
+```
 
 ![Lookalyke's Activity dashboard showing demo API requests, webhook deliveries, and actions for triggering test events.](docs/images/dashboard.png)
+
+## Why Lookalyke
+
+- **No accounts, no test keys to request.** Every sandbox makes its own keys. Change your app's base URL and key, and it talks to Lookalyke.
+- **Your own SDKs keep working.** Stripe, Twilio, OpenAI, AWS, Slack and the rest are called through the vendors' own SDKs in Lookalyke's test suite.
+- **It remembers.** A customer you create is there on the next call, invoices get paid, and email lands in an inbox you can read.
+- **Webhooks, signed like the real ones.** Trigger a payment, a customer's text reply or a bounced email, and your handler gets the event with a valid signature, retried if it fails.
+- **Break things on purpose.** Slow a service down, return a 429 or 500, drop connections, decline a card.
+- **Checked against the vendors' published APIs.** Responses and webhooks from eleven providers are compared with their own API descriptions on every change ([report](docs/conformance.md)).
+- **One copy for the whole team.** Deploy it on Railway with sign-in and passkeys, and `npx lookalyke listen` still brings its webhooks to the app on your laptop.
 
 ## Quickstart
 
@@ -104,7 +142,9 @@ Each emulator implements a subset of its provider’s API. The service’s **How
 
 Community apps can be added in code through [`extraApps`](docs/writing-an-app.md). They run inside the Lookalyke process. Registry installation and the dashboard editor for scripted AI replies are still open.
 
-## Development
+## Contributing
+
+Bug reports and pull requests are welcome. If a service answers differently from the real one, [open an issue](https://github.com/jviars/lookalyke/issues) with the service, the endpoint and a small example using synthetic data. To add a service of your own, see [Writing an app](docs/writing-an-app.md).
 
 To run it from this checkout you’ll also need **pnpm 12**:
 
