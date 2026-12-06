@@ -1,3 +1,5 @@
+import { useId } from "react";
+import { BRAND_BODIES } from "../data/brandBodies";
 import { BRAND_SVGS } from "../data/brandLogos";
 import { LOGOS } from "../data/logos";
 import type { Logo } from "../data/types";
@@ -14,6 +16,7 @@ const WIDE_ROOM = 1.3;
 
 /** A real logo (Simple Icons, or the company's own vector), or a small letter badge where there is none. */
 export function AppGlyph({ logo, size = 16 }: Props) {
+  const uid = useId();
   if (logo.kind === "icon") {
     const icon = LOGOS[logo.icon];
     if (!icon) return null;
@@ -33,9 +36,13 @@ export function AppGlyph({ logo, size = 16 }: Props) {
     // Fit inside a size x size box; wide wordmarks may run a little past it.
     const w = aspect > WIDE && !brand.plate ? size * WIDE_ROOM : aspect > 1 ? size * (brand.plate ? 1.15 : 1) : size * aspect;
     const h = w / aspect;
+    if (brand.body) {
+      const inner = { __html: (BRAND_BODIES[logo.id] ?? "").split("LKID").join(uid) };
+      return <svg width={w} height={h} viewBox={brand.viewBox} aria-hidden="true" role="img" style={{ overflow: "visible" }} dangerouslySetInnerHTML={inner} />;
+    }
     return (
       <svg width={w} height={h} viewBox={brand.viewBox} aria-hidden="true" role="img" style={{ overflow: "visible" }}>
-        {brand.paths.map((p, i) => (
+        {brand.paths?.map((p, i) => (
           <path key={i} d={p.d} fill={p.fill ?? "currentColor"} fillRule={p.evenodd ? "evenodd" : undefined} clipRule={p.evenodd ? "evenodd" : undefined} />
         ))}
       </svg>

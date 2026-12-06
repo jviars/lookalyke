@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.3 (December 6, 2026)
+
+- The dashboard's logos match what each company uses today. Stripe, PayPal, Mailgun, Okta, Zoho Books and Google
+  (with Gmail, Calendar, Drive, Gemini and Maps) had marks those companies have since replaced, and MongoDB's green is
+  the current one. Linear's mark follows the light or dark theme instead of a fixed purple.
+- The README no longer says a service's **How it behaves** tab lists what its fake supports. That tab holds the Break
+  things settings; the **Requests** tab shows what your app asked for.
+
 ## 0.2.2 (December 6, 2026)
 
 - Twilio's `DateSent`, `DateSent<` and `DateSent>` filters on the Messages list work by GMT day, as Twilio's API
