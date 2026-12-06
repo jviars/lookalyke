@@ -29,6 +29,17 @@ contradicts itself (a pattern its own examples fail, alternatives that overlap, 
 example), the config repairs it in a `transform` and says why. The server
 and dashboard suites also exercise behavior that response schemas cannot establish, such as retries and sandbox isolation.
 
+## List the calls each fake answers
+
+```bash
+pnpm --filter lookalyke calls
+```
+
+This prints, as JSON, every call each fake answers. It reads them from the route tables, so the list changes with the
+code. A fake built on an emulate plugin can also answer or refuse a call ahead of the plugin, with no route to read;
+`EDITS` in `packages/server/test/list-calls.ts` holds those, and needs the same change when such a fake changes. The
+website's service pages show this list (its `src/data/calls.json` is a copy of the output).
+
 ## Read the report
 
 The command prints results by app and writes `packages/server/test/conformance/.report/summary.json`. CI requires

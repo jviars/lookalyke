@@ -7,6 +7,8 @@
   the current one. Linear's mark follows the light or dark theme instead of a fixed purple.
 - The README no longer says a service's **How it behaves** tab lists what its fake supports. That tab holds the Break
   things settings; the **Requests** tab shows what your app asked for.
+- Each service's page on [lookalyke.dev](https://lookalyke.dev/docs/services/) lists every call its emulator answers,
+  read from the emulator's code (`pnpm --filter lookalyke calls` prints the list).
 
 ## 0.2.2 (December 6, 2026)
 

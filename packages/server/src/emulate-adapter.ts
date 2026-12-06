@@ -104,7 +104,11 @@ export function dropEmulators(sandboxId: string) {
   for (const k of [...instances.keys()]) if (k.startsWith(`${sandboxId}\u0000`)) instances.delete(k);
 }
 
+/** The options of every emulator mounted in this process. test/list-calls.ts reads the plugins' routes from them. */
+export const mountedEmulators: EmulateAppOptions[] = [];
+
 export function mountEmulator(app: FakeApp, o: EmulateAppOptions) {
+  mountedEmulators.push(o);
   app.all("*", async (c) => {
     const lk = c.env.lk as Lk<any>;
     const state = o.stateApp && o.stateApp !== lk.app.id ? lk.stateOf(o.stateApp) : lk.state;

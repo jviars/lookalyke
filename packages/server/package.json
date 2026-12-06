@@ -117,6 +117,7 @@
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit && tsdown",
     "conformance": "tsx test/conformance/run.ts",
+    "calls": "tsx test/list-calls.ts",
     "conformance:fetch": "tsx test/conformance/run.ts --fetch-only"
   }
 }

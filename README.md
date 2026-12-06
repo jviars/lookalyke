@@ -138,7 +138,7 @@ The [running guide](docs/running.md) covers the CLI, Docker, and library options
 
 ## Scope
 
-Each emulator implements a subset of its provider’s API. A call an emulator does not support gets an error, and the service’s **Requests** tab shows what your app asked for. The [conformance report](docs/conformance.md) tracks coverage for eleven providers, all of which pass with no unexplained difference. CI requires the published-API checks for Stripe, Square, Twilio, Cloudflare, Lob, and Resend, and audits the rest.
+Each emulator implements a subset of its provider’s API. Each service’s page under [lookalyke.dev/docs/services](https://lookalyke.dev/docs/services/) lists the calls its emulator answers. A call an emulator does not support gets an error, and the service’s **Requests** tab shows what your app asked for. The [conformance report](docs/conformance.md) tracks coverage for eleven providers, all of which pass with no unexplained difference. CI requires the published-API checks for Stripe, Square, Twilio, Cloudflare, Lob, and Resend, and audits the rest.
 
 Community apps can be added in code through [`extraApps`](docs/writing-an-app.md). They run inside the Lookalyke process. Registry installation and the dashboard editor for scripted AI replies are still open.
 

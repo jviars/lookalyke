@@ -35,6 +35,8 @@ try {
 }
 ```
 
-Each emulator implements a subset of its provider's API. Its dashboard page lists supported behavior and
-known differences. The package includes the dashboard, CLI, JavaScript library, TypeScript declarations,
+Each emulator implements a subset of its provider's API. Each service's page under
+[lookalyke.dev/docs/services](https://lookalyke.dev/docs/services/) lists the calls its emulator answers. A call an
+emulator does not support gets an error, and the service's **Requests** tab in the dashboard shows what your app
+asked for. The package includes the dashboard, CLI, JavaScript library, TypeScript declarations,
 and dashboard API reference.
