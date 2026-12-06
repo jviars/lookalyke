@@ -4,13 +4,16 @@
  *   4331  demo     demo mode (the replayed day of activity), clock frozen at DEMO_NOW, no sign-in. Tests only READ it.
  *   4333  live     empty, real clock, no sign-in. Tests that change things make a sandbox of their own here.
  *   4332  sign-in  empty, sign-in required, no accounts yet. The auth spec uses it, in order.
+ *   4334  extra    like live, with the example app from docs/writing-an-app.md added through `extraApps`.
  */
 export const DEMO_PORT = 4331;
 export const LIVE_PORT = 4333;
 export const SIGNIN_PORT = 4332;
+export const EXTRA_PORT = 4334;
 
 export const DEMO_URL = `http://127.0.0.1:${DEMO_PORT}`;
 export const LIVE_URL = `http://127.0.0.1:${LIVE_PORT}`;
+export const EXTRA_URL = `http://127.0.0.1:${EXTRA_PORT}`;
 /** `localhost`, not 127.0.0.1: a passkey's relying party has to be a domain name, and an IP address is not one. */
 export const SIGNIN_URL = `http://localhost:${SIGNIN_PORT}`;
 

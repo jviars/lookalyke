@@ -2,7 +2,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "@playwright/test";
 import { build } from "vite";
-import { DEMO_NOW, DEMO_PORT, DEMO_URL, LIVE_PORT, LIVE_URL, SIGNIN_PORT } from "./tests/constants";
+import { DEMO_NOW, DEMO_PORT, DEMO_URL, EXTRA_PORT, EXTRA_URL, LIVE_PORT, LIVE_URL, SIGNIN_PORT } from "./tests/constants";
 
 /**
  * The e2e tests run against a REAL Lookalyke server (packages/server, started from source by tests/server.mjs)
@@ -12,6 +12,7 @@ import { DEMO_NOW, DEMO_PORT, DEMO_URL, LIVE_PORT, LIVE_URL, SIGNIN_PORT } from 
  *   demo     http://127.0.0.1:4331   demo data (the replayed day), clock at DEMO_NOW, no sign-in   tests that only read it
  *   live     http://127.0.0.1:4333   empty, real clock, no sign-in                                tests that change things, each in a sandbox of its own
  *   sign-in  http://localhost:4332   empty, sign-in required, no accounts yet                      auth.spec.ts, which runs in order
+ *   extra    http://127.0.0.1:4334   like live, with an app added through `extraApps`              extra-app.spec.ts
  *
  * Ports and the demo time are in tests/constants.ts. Specs say which server they use (`demo.go(page)`, `live.newBox()`). `pnpm e2e` (or `pnpm exec playwright test`) does the
  * build itself, once per run.
@@ -64,6 +65,13 @@ export default defineConfig({
       command: `${tsx} signin`,
       env: { PORT: String(SIGNIN_PORT) },
       url: `http://127.0.0.1:${SIGNIN_PORT}/_lookalyke/api/session`,
+      reuseExistingServer: false,
+      timeout: 60_000,
+    },
+    {
+      command: `${tsx} extra`,
+      env: { PORT: String(EXTRA_PORT) },
+      url: `${EXTRA_URL}/_lookalyke/api/session`,
       reuseExistingServer: false,
       timeout: 60_000,
     },

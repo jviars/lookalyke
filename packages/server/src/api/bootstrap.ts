@@ -28,7 +28,18 @@ export function mountBootstrap(api: Hono, deps: Deps) {
       connected: newest ? { at: newest.at, from: newest.fromAddr ?? "127.0.0.1" } : null,
       counts: core.requestCounts(sb.id),
       events: core.activity(sb.id, { limit: 500 }),
-      appsKnown: [...core.apps.values()].map((def) => ({ id: def.id, name: def.name, path: def.path, community: isCommunity(def.id), triggers: triggersOf(core, sb, def) })),
+      // The dashboard has its own catalog of the built-in apps. For one added through `extraApps` (community: true),
+      // category, summary and panel are all it knows.
+      appsKnown: [...core.apps.values()].map((def) => ({
+        id: def.id,
+        name: def.name,
+        path: def.path,
+        category: def.category,
+        ...(def.summary ? { summary: def.summary } : {}),
+        ...(def.phone ? { panel: "phone" } : def.inbox ? { panel: "inbox" } : {}),
+        community: isCommunity(def.id),
+        triggers: triggersOf(core, sb, def),
+      })),
       ...(caller.mode === "account"
         ? {
             people: store.listAccounts().map((a) => auth.person(a)),

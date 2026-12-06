@@ -53,7 +53,8 @@ describe("bootstrap", () => {
     expect(stripe.triggers[0]).toMatchObject({ label: "A card payment goes through" });
     expect(typeof stripe.triggers[0].hint).toBe("string");
     expect(stripe.triggers[0].hint).toMatch(/^Stripe/);
-    expect(b.appsKnown.filter((a: any) => a.community).map((a: any) => a.id).sort()).toEqual(["linear", "lob", "meta", "zoho"]);
+    // Every built-in app is Lookalyke's own; only one added through `extraApps` is a community app.
+    expect(b.appsKnown.filter((a: any) => a.community)).toEqual([]);
     // An app that is off has labels but no hints (nothing is made for it).
     const off = b.appsKnown.find((a: any) => a.id === "square");
     expect(off.triggers.every((t: any) => t.hint === "")).toBe(true);

@@ -31,7 +31,8 @@ describe("the example app from the docs", () => {
   it("is turned on by `apps`, appears as a community app, and answers with the sandbox's key", async () => {
     expect(srv.core.store.isAppEnabled(srv.sandbox.id, "acme")).toBe(true);
     const apps = await lookalyke("apps", "--json");
-    expect(JSON.parse(apps.out).find((a: any) => a.id === "acme")).toMatchObject({ on: true, community: true });
+    // category and summary are what the dashboard draws its card from
+    expect(JSON.parse(apps.out).find((a: any) => a.id === "acme")).toMatchObject({ on: true, community: true, category: "Work tools", summary: "Support tickets, with a webhook when one closes." });
 
     const made = await call("/v1/tickets", { method: "POST", body: JSON.stringify({ subject: "Broken hinge" }) });
     expect(made.status).toBe(201);

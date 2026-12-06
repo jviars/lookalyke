@@ -86,3 +86,15 @@ test("reads a test email and goes back to the inbox", async ({ page }) => {
   await message.getByRole("button", { name: "Messages", exact: true }).tap();
   await expect(messages).toBeVisible();
 });
+
+test("a switch keeps its knob inside its track, with a touch target around it", async ({ page }) => {
+  await demo.go(page, "/apps");
+  const sw = page.getByRole("switch", { name: "Stripe on or off" }).first();
+  const box = await sw.evaluate((el) => {
+    const knob = getComputedStyle(el, "::after");
+    const target = getComputedStyle(el, "::before");
+    return { top: knob.top, size: knob.width, targetHeight: parseFloat(target.height) };
+  });
+  expect(box).toMatchObject({ top: "2px", size: "20px" });
+  expect(box.targetHeight).toBeGreaterThanOrEqual(44);
+});

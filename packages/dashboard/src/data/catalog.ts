@@ -343,7 +343,6 @@ export const CATALOG: AppDef[] = [
     category: "Accounting",
     summary: "Contacts, invoices and payments.",
     logo: { kind: "svg", id: "zoho" },
-    community: true,
     path: "/zoho",
     connect: {
       fields: [
@@ -359,7 +358,6 @@ export const CATALOG: AppDef[] = [
     category: "Social",
     summary: "Facebook and Instagram pages and posts.",
     logo: { kind: "icon", icon: "meta", color: "#0467DF" },
-    community: true,
     path: "/meta",
     docs: "https://developers.facebook.com/docs/graph-api",
     connect: {
@@ -377,7 +375,6 @@ export const CATALOG: AppDef[] = [
     category: "Print and mail",
     summary: "Postcards and letters, with tracking events.",
     logo: { kind: "svg", id: "lob" },
-    community: true,
     path: "/lob",
     docs: "https://docs.lob.com/",
     connect: {
@@ -412,7 +409,6 @@ export const CATALOG: AppDef[] = [
     category: "Work tools",
     summary: "Issues, projects and webhooks.",
     logo: { kind: "icon", icon: "linear" },
-    community: true,
     path: "/linear",
     docs: "https://linear.app/developers",
     connect: {
@@ -562,6 +558,55 @@ export const CATALOG: AppDef[] = [
 ];
 
 export const APP_BY_ID: Record<string, AppDef> = Object.fromEntries(CATALOG.map((a) => [a.id, a]));
+
+const BUILT_IN = CATALOG.length;
+
+/** What the server says about an app added in code through `extraApps` (bootstrap's `appsKnown`, `community: true`). */
+export interface AddedApp {
+  id: string;
+  name: string;
+  path: string;
+  category?: string;
+  summary?: string;
+  panel?: "phone" | "inbox";
+}
+
+/**
+ * Apps added in code through `extraApps` are not in this file: the server names them. Each joins CATALOG and
+ * APP_BY_ID after the built-in ones, so it gets the same card, sidebar entry and service page, with its initials for
+ * a logo and the Connect fields the server's connect.ts gives an app with no declaration of its own (its address
+ * and the secret key). Called with the whole list each time the server is asked, before the store changes.
+ */
+export function setAddedApps(added: AddedApp[]) {
+  for (const a of CATALOG.splice(BUILT_IN)) delete APP_BY_ID[a.id];
+  for (const a of added) {
+    if (APP_BY_ID[a.id]) continue;
+    const app: AppDef = {
+      id: a.id,
+      name: a.name,
+      category: (a.category || "Work tools") as Category,
+      summary: a.summary || "Added in code.",
+      logo: { kind: "letters", text: initials(a.name) },
+      path: a.path,
+      panel: a.panel,
+      connect: {
+        fields: [F.address(`Your app sends ${a.name} calls here`), F.secretKey("API key", `${a.name.toUpperCase().replace(/[^A-Z0-9]+/g, "_")}_API_KEY`)],
+        tryIt: (s) => `curl ${s.appUrl} \\\n  -H "Authorization: Bearer ${s.sandbox.secretKey}"`,
+      },
+    };
+    CATALOG.push(app);
+    APP_BY_ID[a.id] = app;
+  }
+}
+
+/** "Acme Tickets" -> "AT", "Billing" -> "B". */
+const initials = (name: string) =>
+  name
+    .split(/[^A-Za-z0-9]+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0]!.toUpperCase())
+    .join("") || "?";
 
 /** Apps that are turned on in a fresh copy: the ten in the handoff's sidebar, in sidebar order. */
 export const DEFAULT_ON: string[] = [

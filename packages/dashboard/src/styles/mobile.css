@@ -103,8 +103,8 @@
   .page__lede { text-wrap: pretty; }
   .btn, .text-btn, .input { min-height: 44px; }
   .icon-btn { min-width: 44px; min-height: 44px; }
-  .toggle { position: relative; }
-  .toggle::after { content: ""; position: absolute; inset: -10px -4px; }
+  /* A 44px touch target around the switch. Its ::after is the knob, so this is ::before. */
+  .toggle::before { content: ""; position: absolute; inset: -10px -4px; }
 
   /* The selection stays readable even when a long set of tabs needs to scroll. */
   .chips, .tabs, .cats {
@@ -281,7 +281,6 @@
   .apps__head { gap: 14px; }
   .apps__tools { width: 100%; flex-wrap: nowrap; }
   .apps__search { width: auto; min-width: 0; flex: 1; padding-inline: 11px; }
-  .apps__add { flex: none; padding-inline: 10px; }
   .apps__body { margin-top: 15px; gap: 14px; min-width: 0; }
   .cats { flex-wrap: nowrap; }
   .cat { min-height: 44px; gap: 8px; white-space: nowrap; }

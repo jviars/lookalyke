@@ -3,7 +3,7 @@ import type { ConnectApp, ConnectInfo } from "../connect.js";
 import { SIGNING_APPS } from "../connect.js";
 import type { Core } from "../core.js";
 import type { AppDefinition } from "../define-app.js";
-import { BUILTIN_APPS, COMMUNITY_APP_IDS } from "../registry.js";
+import { BUILTIN_APPS } from "../registry.js";
 import type { SandboxRow } from "../store.js";
 
 export interface ServiceBehaviorDto {
@@ -107,5 +107,5 @@ export function connectInfo(core: Core, sb: SandboxRow): ConnectInfo {
 }
 
 const BUILTIN_IDS = new Set(BUILTIN_APPS.map((a) => a.id));
-/** Community apps: the four the dashboard marks, and anything added through `extraApps`. */
-export const isCommunity = (id: string) => COMMUNITY_APP_IDS.has(id) || !BUILTIN_IDS.has(id);
+/** A community app is one added through `extraApps`: anything that is not built in. */
+export const isCommunity = (id: string) => !BUILTIN_IDS.has(id);

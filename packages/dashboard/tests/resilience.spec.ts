@@ -12,7 +12,7 @@ test("every app in the dashboard's catalog is an app the server has, at the same
     const server = known.get(app.id);
     expect(server, `the server has no app "${app.id}"`).toBeTruthy();
     expect(server!.path, `${app.id} path`).toBe(app.path);
-    expect(!!server!.community, `${app.id} community`).toBe(!!app.community);
+    expect(server!.community, `${app.id} community`).toBe(false);
   }
   // and the server has nothing the dashboard cannot name
   for (const id of known.keys()) expect(CATALOG.some((a) => a.id === id), `the dashboard has no app "${id}"`).toBe(true);

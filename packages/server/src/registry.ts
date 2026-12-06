@@ -29,6 +29,3 @@ import okta from "./apps/okta/index.js";
 import mongodb_atlas from "./apps/mongodb-atlas/index.js";
 
 export const BUILTIN_APPS: AppDefinition<any>[] = [stripe, square, paypal, twilio, quo, resend, mailgun, openai, anthropic, fal, google, github, clerk, cloudflare, vercel, quickbooks, zoho, meta, lob, abc_supply, linear, aws, slack, microsoft, apple, okta, mongodb_atlas];
-
-/** Built-in apps the dashboard marks as community apps (they run inside Lookalyke's process; the store warns before turning one on). Apps added through `extraApps` are community apps too. */
-export const COMMUNITY_APP_IDS: ReadonlySet<string> = new Set(["zoho", "meta", "lob", "linear"]);

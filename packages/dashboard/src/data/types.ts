@@ -26,8 +26,8 @@ export type Category =
 export type Mode = "normal" | "slow" | "errors" | "down";
 
 /**
- * How a service's logo is drawn: a Simple Icons glyph, the company's own vector (brandLogos.ts), or, for
- * community apps that have no logo yet, a small letter badge.
+ * How a service's logo is drawn: a Simple Icons glyph, the company's own vector (brandLogos.ts), or, for an app
+ * added in code through `extraApps`, its initials.
  */
 export type Logo =
   | { kind: "icon"; icon: string; color?: string; scale?: number } // icon = key in logos.ts; no color => currentColor; scale > 1 gives a short wordmark more room
@@ -40,8 +40,6 @@ export interface AppDef {
   category: Category;
   summary: string;
   logo: Logo;
-  /** Community apps run inside Lookalyke's process; the store warns before turning one on. */
-  community?: boolean;
   popular?: boolean;
   /** Path the fake answers on, e.g. "/stripe". */
   path: string;

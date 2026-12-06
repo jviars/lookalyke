@@ -9,7 +9,7 @@
 import { type Locator, type Page } from "@playwright/test";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { DEMO_NOW, DEMO_URL, LIVE_URL } from "./constants";
+import { DEMO_NOW, DEMO_URL, EXTRA_URL, LIVE_URL } from "./constants";
 
 export interface Box {
   id: string;
@@ -103,6 +103,8 @@ export class Server {
 
 export const demo = new Server(DEMO_URL);
 export const live = new Server(LIVE_URL);
+/** Like `live`, with the example app from docs/writing-an-app.md added through `extraApps`. */
+export const extra = new Server(EXTRA_URL);
 
 /** A webhook receiver for your "app": answers with the status you set and remembers what it was sent. */
 export async function receiver(status = 200) {

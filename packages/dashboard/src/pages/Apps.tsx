@@ -1,15 +1,14 @@
 import * as PO from "@radix-ui/react-popover";
-import { MagnifyingGlass, Plus, SlidersHorizontal } from "@phosphor-icons/react";
-import { useEffect, useMemo, useState } from "react";
+import { MagnifyingGlass, SlidersHorizontal } from "@phosphor-icons/react";
+import { useEffect, useState } from "react";
 import { AppGlyph, AppTile } from "../components/AppIcon";
 import { Tip } from "../components/Tooltip";
 import { ConnectButton } from "../components/Connect";
-import { Modal } from "../components/Modal";
 import { CATALOG, CATEGORIES } from "../data/catalog";
 import { actions, useStore } from "../data/store";
 import type { AppDef, Category } from "../data/types";
 
-type Tab = "discover" | "on" | "community";
+type Tab = "discover" | "on";
 
 /**
  * An app store of fake services, each with an on/off switch. Turning an app on
@@ -18,22 +17,16 @@ type Tab = "discover" | "on" | "community";
  */
 export function Apps() {
   const enabled = useStore((s) => s.enabled);
-  const address = useStore((s) => s.address);
   const [tab, setTab] = useState<Tab>("discover");
   const [category, setCategory] = useState<Category | "all">("all");
   const [query, setQuery] = useState("");
-  const [confirm, setConfirm] = useState<AppDef | null>(null);
-  const [adding, setAdding] = useState(false);
 
-  const community = useMemo(() => CATALOG.filter((a) => a.community), []);
+  // CATALOG also holds apps added in code (`extraApps`), which can bring a category of their own.
+  const categoryCounts = new Map<Category, number>(CATEGORIES.map((c) => [c, 0]));
+  for (const a of CATALOG) categoryCounts.set(a.category, (categoryCounts.get(a.category) ?? 0) + 1);
 
-  const categoryCounts = useMemo(() => {
-    const c = new Map<Category, number>();
-    for (const a of CATALOG) c.set(a.category, (c.get(a.category) ?? 0) + 1);
-    return c;
-  }, []);
-
-  const pool = tab === "on" ? CATALOG.filter((a) => enabled.includes(a.id)) : tab === "community" ? community : CATALOG;
+  const turnedOn = CATALOG.filter((a) => enabled.includes(a.id));
+  const pool = tab === "on" ? turnedOn : CATALOG;
   const q = query.trim().toLowerCase();
   const visible = pool
     .filter((a) => category === "all" || a.category === category)
@@ -41,11 +34,6 @@ export function Apps() {
     .sort((a, b) => a.name.localeCompare(b.name));
   const popular = CATALOG.filter((a) => a.popular);
   const showPopular = tab === "discover" && category === "all" && !q;
-
-  const toggle = (app: AppDef) => {
-    if (app.community && !enabled.includes(app.id)) setConfirm(app);
-    else actions.toggleApp(app.id);
-  };
 
   return (
     <div className="page apps">
@@ -59,10 +47,6 @@ export function Apps() {
             <MagnifyingGlass size={16} aria-hidden="true" />
             <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find an app" aria-label="Find an app" />
           </label>
-          <button className="btn apps__add" onClick={() => setAdding(true)}>
-            <Plus size={16} />
-            Add from GitHub
-          </button>
         </div>
       </header>
 
@@ -70,8 +54,7 @@ export function Apps() {
         {(
           [
             ["discover", "Discover", undefined],
-            ["on", "Turned on", enabled.length],
-            ["community", "Community", community.length],
+            ["on", "Turned on", turnedOn.length],
           ] as const
         ).map(([id, label, n]) => (
           <button key={id} role="tab" aria-selected={tab === id} className={`tab${tab === id ? " is-active" : ""}`} onClick={() => setTab(id)}>
@@ -83,8 +66,8 @@ export function Apps() {
       <div className="apps__body">
         <nav className="cats" aria-label="Categories">
           <CatItem label="All" count={CATALOG.length} active={category === "all"} onClick={() => setCategory("all")} />
-          {CATEGORIES.map((c) => (
-            <CatItem key={c} label={c} count={categoryCounts.get(c) ?? 0} active={category === c} onClick={() => setCategory(c)} />
+          {[...categoryCounts].map(([c, n]) => (
+            <CatItem key={c} label={c} count={n} active={category === c} onClick={() => setCategory(c)} />
           ))}
         </nav>
 
@@ -97,7 +80,7 @@ export function Apps() {
               <p className="block__sub">The ones most apps need first: payments, email and sign-in.</p>
               <div className="popular">
                 {popular.map((a) => (
-                  <PopularCard key={a.id} app={a} on={enabled.includes(a.id)} onToggle={() => toggle(a)} />
+                  <PopularCard key={a.id} app={a} on={enabled.includes(a.id)} onToggle={() => actions.toggleApp(a.id)} />
                 ))}
               </div>
             </section>
@@ -106,7 +89,7 @@ export function Apps() {
           <section aria-labelledby="all-apps" className={showPopular ? "apps__all" : "apps__all apps__all--first"}>
             <div className="apps__all-head">
               <h2 className="block__title" id="all-apps">
-                {tab === "on" ? "Turned on" : tab === "community" ? "Community apps" : "All apps"} <span className="count">{visible.length}</span>
+                {tab === "on" ? "Turned on" : "All apps"} <span className="count">{visible.length}</span>
               </h2>
               <span className="apps__sort">Sorted by name</span>
             </div>
@@ -119,45 +102,14 @@ export function Apps() {
               <ul className="app-grid">
                 {visible.map((a) => (
                   <li key={a.id}>
-                    <AppCard app={a} on={enabled.includes(a.id)} onToggle={() => toggle(a)} />
+                    <AppCard app={a} on={enabled.includes(a.id)} onToggle={() => actions.toggleApp(a.id)} />
                   </li>
                 ))}
               </ul>
             )}
           </section>
-
-          <p className="apps__note">Community apps are made by other people and run like the built-in ones. Read what one does before you turn it on.</p>
         </div>
       </div>
-
-      {confirm && (
-        <Modal
-          title={`Turn on ${confirm.name}?`}
-          onClose={() => setConfirm(null)}
-          actions={
-            <>
-              <button className="btn" onClick={() => setConfirm(null)}>
-                Cancel
-              </button>
-              <button
-                className="btn btn--primary"
-                onClick={() => {
-                  actions.toggleApp(confirm.id);
-                  setConfirm(null);
-                }}
-              >
-                Turn on
-              </button>
-            </>
-          }
-        >
-          <p>
-            {confirm.name} is a community app. It was made by other people and runs inside Lookalyke’s own process, so it can see everything this copy holds. Read what it does first.
-          </p>
-        </Modal>
-      )}
-
-      {adding && <AddFromGitHub onClose={() => setAdding(false)} address={address} />}
     </div>
   );
 }
@@ -252,10 +204,7 @@ function AppCard({ app, on, onToggle }: { app: AppDef; on: boolean; onToggle: ()
     <article className="acard">
       <AppTile logo={app.logo} size="md" glyph={20} />
       <div className="acard__text">
-        <div className="acard__name">
-          {app.name}
-          {app.community && <span className="badge">Community</span>}
-        </div>
+        <div className="acard__name">{app.name}</div>
         <div className="acard__summary" title={app.summary}>
           {app.summary}
         </div>
@@ -266,38 +215,5 @@ function AppCard({ app, on, onToggle }: { app: AppDef; on: boolean; onToggle: ()
         <button className="toggle" role="switch" aria-checked={on} aria-label={`${app.name} on or off`} onClick={onToggle} />
       </div>
     </article>
-  );
-}
-
-function AddFromGitHub({ onClose }: { onClose: () => void; address: string }) {
-  const [repo, setRepo] = useState("");
-  const valid = /^(https:\/\/github\.com\/)?[\w.-]+\/[\w.-]+\/?$/.test(repo.trim());
-  return (
-    <Modal
-      title="Add from GitHub"
-      onClose={onClose}
-      actions={
-        <>
-          <button className="btn" onClick={onClose}>
-            Cancel
-          </button>
-          <button
-            className="btn btn--primary"
-            disabled={!valid}
-            onClick={() => {
-              actions.toast("Adding apps from GitHub isn’t available in this version yet");
-              onClose();
-            }}
-          >
-            Install
-          </button>
-        </>
-      }
-    >
-      <p>Paste a GitHub repository that follows Lookalyke’s app format. It runs inside Lookalyke, so only add ones you trust.</p>
-      <label className="input input--lg">
-        <input value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="owner/repository" aria-label="GitHub repository" className="mono" />
-      </label>
-    </Modal>
   );
 }

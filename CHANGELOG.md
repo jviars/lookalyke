@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.31 (December 6, 2026)
+
+- An app you add in code through [`extraApps`](docs/writing-an-app.md) now shows in the dashboard like a built-in one:
+  a card on the Apps page under its category, an entry in the sidebar, and its own page with Requests, Webhooks,
+  Saved data, How it behaves, its triggers and Connect. Before, only its requests showed, on Activity. An app
+  definition can carry a `summary`, the line under its name on the Apps page.
+- The Apps page no longer has an **Add from GitHub** button. It opened a form that installed nothing.
+- Zoho Books, Meta, Lob and Linear are no longer labelled **Community**. They are built in like the other 23, so the
+  label, the Community tab, the note under the list and the warning before turning one on are gone. In the API and in
+  `lookalyke apps`, `community` is now true only for an app added through `extraApps`.
+- On phone-width screens, the knob of every on/off switch sat above its track. It sits inside it again.
+
 ## 0.2.3 (December 6, 2026)
 
 - The dashboard's logos match what each company uses today. Stripe, PayPal, Mailgun, Okta, Zoho Books and Google

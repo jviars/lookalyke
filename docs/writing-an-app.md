@@ -22,7 +22,7 @@ So your routes only describe the service. Keys, sandboxes, Break things, logging
 **Identity.** `id` and `path` must agree: the path is `/` plus the id (`"acme"` and `"/acme"`), because requests are
 routed by their first path segment. `name` is what people read. `category` groups it in the Apps list and decides how its
 rows are tagged in Activity: `Payments`, `Texting and calls`, `Email` and `AI` get their own filters; anything else (use
-`Work tools`) is "other".
+`Work tools`) is "other". `summary` is the line under its name on the Apps page.
 
 **Auth** (`auth`). A list of places the real service carries its key; the first one that yields a known key wins.
 `bearer` (`Authorization: Bearer <key>`), `basic-user` (Stripe's `curl -u key:`), `basic-pass` (Twilio's auth token,
@@ -121,6 +121,7 @@ export default defineApp<State>({
   name: "Acme Tickets",
   path: "/acme",
   category: "Work tools",
+  summary: "Support tickets, with a webhook when one closes.",
 
   // Where the real service carries its key. The first extractor that finds a known key wins.
   auth: [{ kind: "bearer" }, { kind: "header", name: "x-acme-key" }],
@@ -206,9 +207,12 @@ const lk = await start({ extraApps: [acme], apps: ["stripe", "acme"] });
 ```
 
 - `extraApps` adds apps on top of the built-in ones. They run inside Lookalyke's own process, with the same access it has;
-  only run apps you trust. The API marks them `community: true`, which is how the dashboard tells them apart.
+  only run apps you trust. The API and `lookalyke apps` mark them `community: true`; every built-in app is `false`.
 - A new app starts **off**, except that `apps` (the apps that are on in the first sandbox of a *new* data folder) can list
   it. On a data folder that already exists, turn it on from the dashboard's Apps page or with `lookalyke apps on acme`.
+- In the dashboard it looks like a built-in app. It has a card on the Apps page under its `category`, with its
+  `summary` and its initials for a logo, and an entry in the sidebar while it is on. Its own page has Requests,
+  Webhooks, Saved data, How it behaves and its triggers under Make something happen.
 - Connect shows only its address and the sandbox's key, as `ACME_TICKETS_API_KEY` (`lookalyke env acme` prints them).
   Its webhook secret is available in code as `lk.webhookSecret()`.
 
@@ -216,8 +220,7 @@ What does **not** exist yet:
 
 - The `lookalyke` command has no option to load an app from a file, a package or a folder. Start Lookalyke from your own
   script, as above.
-- **Installing an app from the Apps store** (from npm or GitHub) is not built. The Apps page lists the built-in apps, plus
-  whatever `extraApps` added.
+- **Installing an app** from npm or GitHub is not built.
 - There is no sandbox around a community app's code. Treat it like any dependency.
 
 ## Testing it

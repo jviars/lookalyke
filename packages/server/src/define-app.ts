@@ -239,6 +239,8 @@ export interface AppDefinition<S = Record<string, any>> {
   /** Where it answers: "/stripe". */
   path: string;
   category: string;
+  /** One line on what it covers, for its card on the dashboard's Apps page (an app added through `extraApps`). */
+  summary?: string;
   /** Where this service carries its key. */
   auth: KeyExtractor[];
   /** The service's own error format, for a refused key, a turned-off app, and Break things' Errors mode. */

@@ -14,7 +14,7 @@
  */
 import { useMemo, useSyncExternalStore } from "react";
 import { ApiError, del, EVENTS_URL, get, hooks, patch, post, put, seg } from "./api";
-import { APP_BY_ID, CATALOG } from "./catalog";
+import { APP_BY_ID, CATALOG, setAddedApps, type AddedApp } from "./catalog";
 import { createPasskey, getPasskey, passkeyErrorMessage, type CreationOptionsJSON, type RequestOptionsJSON } from "./webauthn";
 import type {
   ActivityEvent,
@@ -222,7 +222,7 @@ interface Bootstrap {
   connected: { at: number; from: string } | null;
   counts?: Record<string, number>;
   events: ActivityEvent[];
-  appsKnown?: Array<{ id: string; name: string; path: string; community: boolean; triggers: TriggerDef[] }>;
+  appsKnown?: Array<AddedApp & { community: boolean; triggers: TriggerDef[] }>;
   people?: Person[];
   invites?: Invite[];
 }
@@ -358,6 +358,8 @@ function resetPanels() {
 }
 
 function applyBootstrap(b: Bootstrap, mode: "full" | "refresh") {
+  // First, so everything below (and every page that draws after it) can name an app added through `extraApps`.
+  if (b.appsKnown) setAddedApps(b.appsKnown.filter((a) => a.community));
   set((s) => {
     const frozen = mode === "refresh" && s.paused;
     const p: Partial<State> = {

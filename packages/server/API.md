@@ -96,7 +96,7 @@ challenge works once, also when the try failed.
   connected: { at: number; from: string } | null,   // newest request that came from the user's app
   counts: Record<string, number>,         // requests in the last 24 hours per app id, and "google:gemini" per part (requests only; webhook deliveries are rows in `events`)
   events: ActivityEvent[],                // newest first, 500 max (Activity DTO; see src/activity.ts)
-  appsKnown: Array<{ id: string; name: string; path: string; community: boolean; triggers: Array<{id,label,hint}> }>,   // all 27 apps; a hint is read from the app's records, and is "" for an app that is off
+  appsKnown: Array<{ id: string; name: string; path: string; category: string; summary?: string; panel?: "phone" | "inbox"; community: boolean; triggers: Array<{id,label,hint}> }>,   // all 27 apps, and any added through extraApps (the only ones with community: true; the dashboard draws those from category, summary and panel); a hint is read from the app's records, and is "" for an app that is off
   people?: Person[], invites?: Invite[]   // only for account sessions
 }
 ```

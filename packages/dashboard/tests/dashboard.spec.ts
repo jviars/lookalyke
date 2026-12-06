@@ -263,17 +263,14 @@ test.describe("Apps", () => {
     await expect(page.getByRole("tab", { name: /^Turned on 11$/ })).toBeVisible();
   });
 
-  test("community apps warn first", async ({ page }) => {
+  test("a built-in app turns on with one click: no warning, no Community tag, no install button", async ({ page }) => {
     const box = await live.newBox();
     await live.go(page, "/apps", { box });
+    await expect(page.getByText(/community/i)).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /GitHub/ })).toHaveCount(0);
     await page.getByRole("switch", { name: "Linear on or off" }).click();
-    const dialog = page.getByRole("dialog", { name: "Turn on Linear?" });
-    await expect(dialog).toContainText("community app");
-    await dialog.getByRole("button", { name: "Cancel" }).click();
-    await expect(sidebar(page).getByRole("link", { name: /Linear/ })).toHaveCount(0);
-    await page.getByRole("switch", { name: "Linear on or off" }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "Turn on" }).click();
     await expect(sidebar(page).getByRole("link", { name: /Linear/ })).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
   });
 
   test("a failed switch rolls back and says why", async ({ page }) => {
@@ -308,20 +305,6 @@ test.describe("Apps", () => {
     await page.getByLabel("Find an app").fill("mailgun");
     await expect(page.getByRole("heading", { name: /All apps 1/ })).toBeVisible();
     await expect(page.getByRole("switch", { name: "Mailgun on or off" })).toBeVisible();
-  });
-
-  test("Community tab lists the four community apps", async ({ page }) => {
-    await demo.go(page, "/apps");
-    await page.getByRole("tab", { name: /^Community 4$/ }).click();
-    await expect(page.getByRole("heading", { name: /Community apps 4/ })).toBeVisible();
-  });
-
-  test("Add from GitHub says it is not available yet instead of pretending", async ({ page }) => {
-    await demo.go(page, "/apps");
-    await page.getByRole("button", { name: "Add from GitHub" }).click();
-    await page.getByLabel("GitHub repository").fill("someone/their-app");
-    await page.getByRole("button", { name: "Install" }).click();
-    await expect(page.getByText(/isn.t available in this version yet/)).toBeVisible();
   });
 });
 

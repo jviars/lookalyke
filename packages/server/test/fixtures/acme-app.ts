@@ -36,6 +36,7 @@ export default defineApp<State>({
   name: "Acme Tickets",
   path: "/acme",
   category: "Work tools",
+  summary: "Support tickets, with a webhook when one closes.",
 
   // Where the real service carries its key. The first extractor that finds a known key wins.
   auth: [{ kind: "bearer" }, { kind: "header", name: "x-acme-key" }],
