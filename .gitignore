@@ -12,3 +12,4 @@ playwright-report
 test-results
 packages/server/test/conformance/.cache
 packages/server/test/conformance/.report
+/CLAUDE.md
