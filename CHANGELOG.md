@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 (December 6, 2026)
+## 0.2.32 (December 6, 2026)
 
 - **API keys** for scripts and AI agents. In the dashboard, **API keys** (in the sidebar, and linked from Setup) makes
   a key (`lk_api_...`) for one sandbox or for all of them. It is shown once, with the address and a line to paste into

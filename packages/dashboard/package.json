@@ -1,6 +1,6 @@
 {
   "name": "@lookalyke/dashboard",
-  "version": "0.3.0",
+  "version": "0.2.32",
   "private": true,
   "type": "module",
   "scripts": {
