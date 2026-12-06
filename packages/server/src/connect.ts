@@ -342,10 +342,13 @@ function resolve(app: ConnectApp, sandbox: { secretKey: string; publicKey: strin
   };
 }
 
+/** A value as one .env line: one with line breaks (Apple's .p8 key) goes in double quotes with `\n`, which dotenv and Node's --env-file turn back into line breaks. */
+const envValue = (v: string) => (v.includes("\n") ? `"${v.replace(/\n/g, "\\n")}"` : v);
+
 /** The .env text for one app, or for several (`lookalyke env --all`). */
 export function envText(connects: Array<Omit<ConnectDto, "env">>, publicUrl: string): string {
   const baseUrl = publicUrl.replace(/\/+$/, "");
-  const line = (f: ConnectFieldDto) => `${f.env}=${f.value}`;
+  const line = (f: ConnectFieldDto) => `${f.env}=${envValue(f.value)}`;
   const envFields = (c: Omit<ConnectDto, "env">) => c.fields.filter((f) => f.env);
   if (connects.length === 1) {
     const c = connects[0]!;

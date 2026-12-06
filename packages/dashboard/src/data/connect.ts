@@ -245,9 +245,12 @@ export function resolveConnect(app: AppDef, scope: ConnectScope, partsOn?: strin
   };
 }
 
+/** A value as one .env line: one with line breaks (Apple's .p8 key) goes in double quotes with `\n`, which dotenv and Node's --env-file turn back into line breaks. */
+export const envValue = (v: string) => (v.includes("\n") ? `"${v.replace(/\n/g, "\\n")}"` : v);
+
 /** The lookalyke env text for one app, or for several (`lookalyke env --all`). `mask` hides secrets for display only. */
 export function buildEnv(connects: ResolvedConnect[], baseUrl: string, mask: (v: string) => string = (v) => v): string {
-  const line = (f: ResolvedField) => `${f.env}=${f.secret ? mask(f.value) : f.value}`;
+  const line = (f: ResolvedField) => `${f.env}=${envValue(f.secret ? mask(f.value) : f.value)}`;
   const envFields = (c: ResolvedConnect) => c.fields.filter((f) => f.env);
 
   if (connects.length === 1) {

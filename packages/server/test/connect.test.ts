@@ -3,6 +3,7 @@
  * (packages/dashboard/src/data/catalog.ts + connect.ts, plain TypeScript) next to src/connect.ts for all 27 apps and
  * checks that the .env text, the field labels, hints, order and values, and the try-it command come out the same.
  */
+import { parseEnv } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CATALOG } from "../../dashboard/src/data/catalog";
 import { deriveHex as dashboardDeriveHex } from "../../dashboard/src/lib/ids";
@@ -109,6 +110,18 @@ describe("the dashboard's Connect and the server's agree", () => {
     const everything = connectAll(CATALOG.map((a) => connectApp(a.id)), sb, BASE, info(sb));
     expect(everything.env).toBe(buildEnv(CATALOG.map((a) => dashboardSays(a, sb).resolved), BASE));
     expect(everything.env.startsWith("# One address for every app. Your code adds each app's path.\nLOOKALYKE_URL=http://127.0.0.1:4100\n")).toBe(true);
+  });
+
+  it("a .env reader gets back every value, Apple's multi-line private key included", () => {
+    const sb = sandbox("main");
+    for (const app of CATALOG) {
+      const c = connectFor(connectApp(app.id), sb, BASE, info(sb));
+      const read = parseEnv(c.env);
+      for (const f of c.fields.filter((f) => f.env)) expect(read[f.env!], `${app.id} ${f.env}`).toBe(f.value);
+    }
+    const apple = connectFor(connectApp("apple"), sb, BASE, info(sb));
+    expect(apple.fields.find((f) => f.env === "APPLE_PRIVATE_KEY")!.value).toContain("\n-----END PRIVATE KEY-----");
+    expect(apple.env.split("\n").every((l) => /^(#.*|[A-Z0-9_]+=.*)$/.test(l))).toBe(true);
   });
 
   it("an address with a trailing slash or on https reads the same on both sides", () => {

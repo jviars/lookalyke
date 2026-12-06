@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.1 (December 5, 2026)
+## 0.2.1 (December 6, 2026)
 
 Fixes from a release audit of 0.2.0. Changes an app can notice:
 
@@ -14,6 +14,9 @@ Fixes from a release audit of 0.2.0. Changes an app can notice:
   hour, along with ended sign-in sessions and unused invites that have run out.
 - Webhook address checks need a whole IP address: `127.attacker.example` or `10.attacker.example` is no longer taken
   for this machine or a private network (server, `lookalyke listen` and the dashboard).
+- Apple's private key in Connect's `.env` lines (and `lookalyke env apple`) is one double-quoted line with `\n`, which
+  dotenv and Node's `--env-file` read back as the whole key. Before, it spread over several bare lines and a `.env`
+  reader kept only `-----BEGIN PRIVATE KEY-----`.
 - Vercel's `GET /v6|v7/deployments` items carry `id`, `ownerId` and `team`, which Vercel's description now requires.
 - Behind a proxy, sign-in tries are counted by the address the proxy names, so one person's failed tries no longer
   lock everyone out of signing in.

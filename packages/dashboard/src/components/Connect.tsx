@@ -1,7 +1,7 @@
 import { ArrowCounterClockwise, ArrowSquareOut, Check, Copy, DotsThree, Link as LinkIcon, X } from "@phosphor-icons/react";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Link } from "react-router";
-import { buildEnv, type ResolvedConnect, type ResolvedField } from "../data/connect";
+import { buildEnv, envValue, type ResolvedConnect, type ResolvedField } from "../data/connect";
 import { actions, selectors, useStore } from "../data/store";
 import { useConnect } from "../data/useConnect";
 import type { AppDef } from "../data/types";
@@ -201,7 +201,9 @@ export function ConnectPanel({ app, onClose }: { app: AppDef; onClose: () => voi
 
   // What gets copied is always the real text; what is drawn is masked until Show.
   const realEnv = buildEnv([connect], baseUrl);
-  const masked = (text: string) => (reveal ? text : connect.fields.filter((f) => f.secret && f.value).reduce((t, f) => t.split(f.value).join(maskSecret(f.value)), text));
+  // A secret is found as itself, or in the quoted form the .env gives a value with line breaks.
+  const hide = (t: string, v: string) => t.split(v).join(maskSecret(v)).split(envValue(v)).join(envValue(maskSecret(v)));
+  const masked = (text: string) => (reveal ? text : connect.fields.filter((f) => f.secret && f.value).reduce((t, f) => hide(t, f.value), text));
 
   const onTabKey = (e: ReactKeyboardEvent<HTMLButtonElement>) => {
     const i = TABS.findIndex((t) => t.id === tab);
