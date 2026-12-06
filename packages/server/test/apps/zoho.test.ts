@@ -1183,8 +1183,8 @@ describe("Zoho Books: what Activity says, and what it never keeps", () => {
     await b.get("/contacts/460000000999999");
     await b.get("/contacts", { org: null });
     await b.get("/contacts", { org: "10234695" });
-    // a token that names this sandbox but was never issued by it
-    await b.get("/contacts", { token: `1000.lkt_${box.id}_${"A".repeat(30)}.${"0".repeat(32)}` });
+    // a token signed for this sandbox but never issued by Zoho here (the sandbox was reset, say)
+    await b.get("/contacts", { token: `${srv.core.withLk(box.id, "zoho", (lk) => lk.token("1000."))}.${"0".repeat(32)}` });
     await b.post("/customerpayments", { json: { customer_id: c.contact_id, payment_mode: "cash", amount: 10, invoices: [{ invoice_id: "460000000999999", amount_applied: 10 }] } });
 
     const rows = rowsOf(box);

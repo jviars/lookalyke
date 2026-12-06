@@ -105,8 +105,9 @@ export interface Lk<S = Record<string, any>> {
   /** A readable random id: `lk.id("in")` -> `in_1Nf9xKq2`. */
   id(prefix: string, len?: number): string;
   /**
-   * An access token this app issues (OAuth: Google, GitHub, Clerk, ...). It carries the sandbox's id, so when your
-   * app sends it back Lookalyke knows whose data it is, with no key lookup. `lk.token("ya29.")` -> `ya29.lkt_main_Xk2...`.
+   * An access token this app issues (OAuth: Google, GitHub, Clerk, ...). It carries the sandbox's id, signed with the
+   * sandbox's secret key, so when your app sends it back Lookalyke knows whose data it is, with no key lookup, and a
+   * made-up one is refused. `lk.token("ya29.")` -> `ya29.lkt_main_Xk2...`. Rotating the sandbox's keys ends them all.
    * The app still checks the token against what it issued (`state`).
    */
   token(prefix?: string): string;

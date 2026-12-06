@@ -52,7 +52,7 @@ Flags beat environment variables, which beat the defaults.
 | `LOOKALYKE_AUTO_SANDBOXES` (`1`) | `--auto-sandboxes` |
 | `LOOKALYKE_APPS`, `LOOKALYKE_SEED` | `--apps`, `--seed` |
 | `LOOKALYKE_DASHBOARD_DIR` | `--dashboard-dir` |
-| `LOOKALYKE_KEEP_DAYS` | Days of request log to keep. Default 14. |
+| `LOOKALYKE_KEEP_DAYS` | Days of request log to keep. Default 14. Older requests and webhook deliveries are deleted at start and every hour; `0` keeps them all. |
 | `LOOKALYKE_RETRY_SCALE` | 1 is Lookalyke's full webhook retry timing (1 min, 5 min, 30 min, 2 h; the same for every app). A small number is for tests. |
 | `LOOKALYKE_ADMIN_TOKEN` | Use this admin token instead of making one. |
 | `LOOKALYKE_TEXT_DELAY_SCALE`, `LOOKALYKE_ORDER_DELAY_SCALE` | `0` makes texts (Quo, Twilio) and ABC Supply orders finish at once. |

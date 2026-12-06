@@ -153,6 +153,15 @@ describe("sign-in required", () => {
     expect((await d.post("/auth/sign-in", { email: "alex@example.com", password: PASSWORD })).status).toBe(200);
   });
 
+  it("behind a proxy, counts tries by the address the proxy names, so one person can't lock out the rest", async () => {
+    const d = dash(srv, { origin: srv.url });
+    const from = (ip: string) => ({ "x-forwarded-for": `198.51.100.250, ${ip}` });
+    let last = 0;
+    for (let i = 0; i < 61; i++) last = (await d.post("/auth/sign-in", { email: `spray${i}@example.com`, password: "nope" }, from("203.0.113.7"))).status;
+    expect(last).toBe(429);
+    expect((await d.post("/auth/sign-in", { email: "alex@example.com", password: PASSWORD }, from("203.0.113.8"))).status).toBe(200);
+  }, 30_000); // 61 password checks, each slow on purpose
+
   it("refuses a second first run", async () => {
     const r = await dash(srv, { origin: srv.url }).post("/auth/first-run", { name: "Mallory", email: "m@example.com", password: PASSWORD });
     expect(r.status).toBe(409);

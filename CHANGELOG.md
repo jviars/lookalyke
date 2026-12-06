@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.2.1
+
+Fixes from a release audit of 0.2.0. Changes an app can notice:
+
+- **Tokens an app issues are now signed** with the sandbox's secret key (`lkt_<sandbox>_<random><mac>`). Before, any
+  string shaped like `lkt_main_...` was taken as the sandbox's secret key by every app that falls back to issued
+  tokens (Stripe, Square, Mailgun, Lob, Linear, Quo, OpenAI, Anthropic, Cloudflare). Tokens issued by an earlier
+  version, or before a key rotation, stop working: sign in again or ask for a new one.
+- Request bodies stop being read at 25 MB, before Lookalyke holds them in memory (a 300 MB upload with no key grew the
+  server by over 1 GB). The answer is a 413 in the service's own error format.
+- `LOOKALYKE_KEEP_DAYS` now does what it says: older requests and webhook deliveries are deleted at start and every
+  hour, along with ended sign-in sessions and unused invites that have run out.
+- Webhook address checks need a whole IP address: `127.attacker.example` or `10.attacker.example` is no longer taken
+  for this machine or a private network (server, `lookalyke listen` and the dashboard).
+- Vercel's `GET /v6|v7/deployments` items carry `id`, `ownerId` and `team`, which Vercel's description now requires.
+- Behind a proxy, sign-in tries are counted by the address the proxy names, so one person's failed tries no longer
+  lock everyone out of signing in.
+- A dashboard address with a broken `%` escape answers 404 instead of 500, and only files inside the dashboard folder
+  are served.
+- The dashboard shows the server's version (it said v0.1), and its GitHub and docs links go to the repository. Webhook
+  and Okta hook requests send `Lookalyke/<version>` as their user agent. The npm package lists its repository.
+
 ## 0.2.0 (November 27, 2026)
 
 **Six new fakes, built on emulate 0.15.0's plugins** (27 apps in all), each with its sign-in pages, webhooks, Activity

@@ -4,6 +4,13 @@
   "description": "Stateful local API stand-ins for development and integration tests.",
   "type": "module",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jviars/lookalyke.git",
+    "directory": "packages/server"
+  },
+  "homepage": "https://github.com/jviars/lookalyke#readme",
+  "bugs": "https://github.com/jviars/lookalyke/issues",
   "files": [
     "dist",
     "API.md",

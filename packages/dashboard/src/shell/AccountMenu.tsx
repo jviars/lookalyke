@@ -8,7 +8,7 @@ import { CopyIconButton } from "../components/Connect";
 import { actions, useStore } from "../data/store";
 import type { Sandbox } from "../data/types";
 import { initials } from "../lib/format";
-import { DOCS_URL, GITHUB_URL, VERSION } from "../lib/links";
+import { DOCS_URL, GITHUB_URL } from "../lib/links";
 import { useTheme, type ThemePref } from "../theme/ThemeProvider";
 
 const ICON = 18;
@@ -57,6 +57,7 @@ export function AccountMenu({ collapsed, mobile = false, children }: { collapsed
   const sandboxes = useStore((s) => s.sandboxes);
   const activeId = useStore((s) => s.activeSandbox);
   const enabledCount = useStore((s) => s.enabled.length);
+  const version = useStore((s) => s.version);
   const { pref, setPref } = useTheme();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
@@ -218,7 +219,7 @@ export function AccountMenu({ collapsed, mobile = false, children }: { collapsed
                 </Item>
               </>
             )}
-            <p className="am__version">Lookalyke v{VERSION}</p>
+            {version && <p className="am__version">Lookalyke v{version}</p>}
           </DM.Content>
         </DM.Portal>
       </DM.Root>

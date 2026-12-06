@@ -10,6 +10,7 @@ import { Hono } from "hono";
 import type { Db } from "./db.js";
 import { Hub } from "./hub.js";
 import { Relay } from "./relay.js";
+import { hmacHex, safeEqual } from "./crypto.js";
 import { makeId, newSigningSecret, randomBase62 } from "./ids.js";
 import { Store, type BehaviorRow, type DeliveryRow, type RequestRow, type SandboxRow } from "./store.js";
 import { WebhookEngine } from "./webhooks.js";
@@ -115,6 +116,18 @@ export class Core {
 
   start() {
     this.engine.start();
+    this.prune();
+    const hourly = setInterval(() => this.prune(), 3600_000);
+    hourly.unref?.();
+    this.onStop(() => clearInterval(hourly));
+  }
+
+  /** Drops request-log rows older than `keepDays` (0 keeps them all), and sign-ins and invites that have run out. */
+  prune() {
+    const days = this.opts.config.keepDays;
+    // The app clock, not the wall clock: the demo's replayed day is dated by it.
+    if (days > 0) this.store.pruneRequests(this.clock() - days * 24 * 3600_000);
+    this.store.pruneExpired(Date.now());
   }
   stop() {
     this.engine.stop();
@@ -292,7 +305,7 @@ export class Core {
       appUrl: `${publicUrl}${def.path}`,
       now: () => this.clock(),
       id: (prefix, len = 14) => makeId(prefix, len),
-      token: (prefix = "") => `${prefix}lkt_${sandbox.id}_${randomBase62(30)}`,
+      token: (prefix = "") => `${prefix}${mintToken(sandbox)}`,
       _note: {},
       _touched: touched,
       note(n: Note) {
@@ -323,6 +336,13 @@ export class Core {
       },
     };
     return lk;
+  }
+
+  /** The sandbox a token this server issued (`lk.token`) belongs to. Null for one it never issued, or one issued before the sandbox's keys were rotated. */
+  sandboxOfToken(text: string): SandboxRow | null {
+    const m = TOKEN.exec(text);
+    const sb = m ? this.store.getSandbox(m[1]!) : null;
+    return sb && safeEqual(m![3]!, tokenMac(sb, m![2]!)) ? sb : null;
   }
 
   /* ------------------------------------------------------------------ */
@@ -461,6 +481,17 @@ export class Core {
     if (c === "AI") return "ai";
     return "other";
   }
+}
+
+/**
+ * Tokens an app issues: `lkt_<sandbox>_<14 random><16 hex signature>`. The id says whose data it is; the signature,
+ * made with the sandbox's secret key, means a token can't be made up by naming a sandbox.
+ */
+const TOKEN = /lkt_([a-z0-9][a-z0-9-]*)_([0-9A-Za-z]{14})([0-9a-f]{16})(?![0-9A-Za-z])/;
+const tokenMac = (sb: { id: string; secretKey: string }, random: string) => hmacHex("sha256", sb.secretKey, `lkt_${sb.id}_${random}`).slice(0, 16);
+function mintToken(sb: { id: string; secretKey: string }): string {
+  const random = randomBase62(14);
+  return `lkt_${sb.id}_${random}${tokenMac(sb, random)}`;
 }
 
 /** What each part is called in a sentence ("Google Gemini turned off"). */

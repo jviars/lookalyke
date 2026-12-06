@@ -12,7 +12,7 @@ import type { AppConformance } from "../types.js";
 export const vercelSpec = {
   name: "vercel",
   url: "https://openapi.vercel.sh/",
-  version: "0.0.1 (downloaded 2026-11-27)",
+  version: "0.0.1 (downloaded 2026-12-05)",
   license: "Vercel's published API description (no separate license stated)",
   transform: oneOfAsAnyOf,
 };

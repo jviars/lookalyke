@@ -19,7 +19,7 @@ const MAX_PAUSE_MS = 30_000;
 /** This machine's own addresses: the only ones a delivery goes to unless --allow-host says otherwise. */
 export const isThisMachine = (hostname: string) => {
   const h = hostname.replace(/^\[|\]$/g, "").toLowerCase();
-  return h === "localhost" || h.endsWith(".localhost") || h === "::1" || /^127\./.test(h);
+  return h === "localhost" || h.endsWith(".localhost") || h === "::1" || /^127(\.\d{1,3}){3}$/.test(h);
 };
 
 /** Where a delivery goes: its own address, or the same path on --forward-to. */

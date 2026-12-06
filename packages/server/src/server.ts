@@ -44,11 +44,18 @@ export function createApp(core: Core, getPort: () => number = () => core.config.
   const dir = core.config.dashboardDir;
   if (dir && fs.existsSync(path.join(dir, "index.html"))) {
     const html = () => fs.readFileSync(path.join(dir, "index.html"));
+    // With the separator, so a decoded "../dist-old/x" can't pass as inside "dist".
+    const root = path.resolve(dir) + path.sep;
     app.use("*", hostGuard(core.config, getPort));
     app.get("*", (c) => {
-      const rel = decodeURIComponent(new URL(c.req.url).pathname).replace(/^\/+/, "");
-      const file = path.join(dir, rel);
-      if (rel && file.startsWith(dir) && fs.existsSync(file) && fs.statSync(file).isFile()) {
+      let rel: string;
+      try {
+        rel = decodeURIComponent(new URL(c.req.url).pathname).replace(/^\/+/, "");
+      } catch {
+        return c.notFound(); // a broken %-escape
+      }
+      const file = path.join(root, rel);
+      if (rel && file.startsWith(root) && fs.existsSync(file) && fs.statSync(file).isFile()) {
         const body = fs.readFileSync(file);
         return new Response(body, { headers: { "content-type": MIME[path.extname(file)] ?? "application/octet-stream", "cache-control": rel.startsWith("assets/") ? "public, max-age=31536000, immutable" : "no-cache" } });
       }

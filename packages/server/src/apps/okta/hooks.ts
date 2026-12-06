@@ -20,6 +20,7 @@ import { getOktaStore } from "@emulators/okta";
 import type { Lk, SignArgs } from "../../define-app.js";
 import { deriveHex, randomBase62 } from "../../ids.js";
 import { currentLk, isInternal, type EmulatorParts } from "../kit.js";
+import { VERSION } from "../../version.js";
 import { oktaError, type EventHook, type OktaState } from "./shared.js";
 
 /** The event types this fake sends (Okta's names, from its Event Types catalog). */
@@ -365,7 +366,7 @@ export function extendEventHooks({ app }: EmulatorParts) {
     const fail = (why: string) => oktaError(400, "E0000001", "Api validation failed: verify", [{ errorSummary: `Verification failed: ${why}` }]);
     if (!mayVerify(lk, h.uri)) return fail(`Lookalyke only sends the verification request to an address on this machine or on the host your "webhooks go to" address points at; ${new URL(h.uri).host} is neither.`);
     const challenge = randomBase62(40);
-    const headers: Record<string, string> = { "x-okta-verification-challenge": challenge, "user-agent": "Lookalyke/0.1 (+okta event hook verification)" };
+    const headers: Record<string, string> = { "x-okta-verification-challenge": challenge, "user-agent": `Lookalyke/${VERSION} (+okta event hook verification)` };
     for (const x of h.headers) headers[x.key] = x.value;
     if (h.authKey && h.authValue) headers[h.authKey] = h.authValue;
     try {

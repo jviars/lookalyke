@@ -7,6 +7,7 @@ import { Modal } from "../components/Modal";
 import { APP_BY_ID } from "../data/catalog";
 import { actions, useStore } from "../data/store";
 import { passkeysSupported } from "../data/webauthn";
+import { GITHUB_URL } from "../lib/links";
 
 export type AuthMode = "signin" | "first-run" | "invite";
 
@@ -27,6 +28,7 @@ export function Auth({ mode }: { mode: AuthMode }) {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const address = useStore((s) => (typeof location !== "undefined" ? location.host : s.address));
+  const version = useStore((s) => s.version);
   const token = params.get("invite") ?? "";
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -123,8 +125,8 @@ export function Auth({ mode }: { mode: AuthMode }) {
           </div>
 
           <footer className="auth__foot">
-            <span>v0.1</span>
-            <a className="link link--muted" href="https://github.com" target="_blank" rel="noreferrer">
+            {version && <span>v{version}</span>}
+            <a className="link link--muted" href={GITHUB_URL} target="_blank" rel="noreferrer">
               GitHub
             </a>
           </footer>

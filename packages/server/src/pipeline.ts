@@ -127,6 +127,24 @@ class RateLimiter {
   }
 }
 
+/** The body, read no further than `max` bytes; null when it is bigger. Sign-in routes take bodies from anyone, so nothing larger is held. */
+async function bodyUpTo(c: Context, max: number): Promise<Buffer | null> {
+  if (Number(c.req.header("content-length")) > max) return null;
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  if (c.req.raw.body) {
+    for await (const chunk of c.req.raw.body) {
+      size += chunk.byteLength;
+      if (size > max) return null;
+      chunks.push(chunk);
+    }
+  }
+  const body = Buffer.concat(chunks);
+  // Put it back, so an app's error answer can still read it (Slack and Linear look for a token there).
+  c.req.raw = new Request(c.req.raw, { body });
+  return body;
+}
+
 const isText = (ct: string) => /json|text|xml|x-www-form-urlencoded|multipart\/form-data|javascript|html|csv|yaml|event-stream/i.test(ct);
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -163,7 +181,10 @@ export function mountFakes(app: Hono, core: Core) {
     // Browser-facing pages (an OAuth consent screen) carry no key: the app says how to tell whose they are.
     let openBody: Buffer | null = null;
     if (!keys.length && def.open?.match(c.req.method, subPath)) {
-      openBody = c.req.method === "GET" || c.req.method === "HEAD" ? null : Buffer.from(await c.req.arrayBuffer());
+      if (c.req.method !== "GET" && c.req.method !== "HEAD") {
+        openBody = await bodyUpTo(c, MAX_BODY);
+        if (!openBody) return withCors(await def.error(413, "That request is too large.", c));
+      }
       let form: Record<string, string> = {};
       const ctype = c.req.header("content-type") ?? "";
       if (openBody && openBody.length) {
@@ -185,9 +206,8 @@ export function mountFakes(app: Hono, core: Core) {
       if (found) break;
       found = core.store.findByKey(k);
       if (!found) {
-        // A token this app issued carries its sandbox's id: lkt_<sandbox>_<random>.
-        const t = /lkt_([a-z0-9][a-z0-9-]*)_[0-9A-Za-z]{8,}/.exec(k);
-        const sb = t ? core.store.getSandbox(t[1]!) : null;
+        // A token this app issued carries its sandbox's id, signed: lkt_<sandbox>_<random><signature>.
+        const sb = core.sandboxOfToken(k);
         if (sb) found = { sandbox: sb, kind: "secret" };
       }
       if (found) break;
@@ -268,8 +288,11 @@ export function mountFakes(app: Hono, core: Core) {
     }
 
     /* ----- 7. the fake answers ----- */
-    const bodyBuf = c.req.method === "GET" || c.req.method === "HEAD" ? null : (openBody ?? Buffer.from(await c.req.arrayBuffer()));
-    if (bodyBuf && bodyBuf.length > MAX_BODY) return withCors(await def.error(413, "That request is too large.", c));
+    let bodyBuf: Buffer | null = null;
+    if (c.req.method !== "GET" && c.req.method !== "HEAD") {
+      bodyBuf = openBody ?? (await bodyUpTo(c, MAX_BODY));
+      if (!bodyBuf) return withCors(await def.error(413, "That request is too large.", c));
+    }
     const requestId = makeId("req", 12);
     const lk = core.makeLk(sandbox, def, { keyKind: kind, requestId, part });
     const fwdHeaders = new Headers(c.req.raw.headers);

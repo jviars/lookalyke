@@ -83,7 +83,7 @@ try {
 
 The [running guide](docs/running.md) covers the CLI, Docker, and library options. Use Lookalyke with synthetic data and sandbox keys in development and tests. Request bodies are visible in the dashboard and persisted when SQLite storage is enabled.
 
-## v0.1 scope
+## Scope
 
 Each emulator implements a subset of its provider’s API. The service’s **How it behaves** tab describes supported operations and deviations. The [conformance report](docs/conformance.md) tracks coverage for eleven providers, all of which pass with no unexplained difference. CI requires the published-API checks for Stripe, Square, Twilio, Cloudflare, Lob, and Resend, and audits the rest.
 

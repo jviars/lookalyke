@@ -42,9 +42,9 @@ Resend. It also runs the full audit of all eleven, flags any new finding and upl
 A failed server test, unexplained finding, or selected app with zero observations makes the command exit nonzero.
 Use an allowance only for an intentional emulator behavior or a documented difference between published sources.
 
-## Verification on November 27, 2026
+## Verification on December 5, 2026
 
-The full run passed all 1,219 server tests. The conformance report recorded the following results for traffic
+The full run passed all 1,402 server tests. The conformance report recorded the following results for traffic
 observed during those tests, with no unexplained difference in any app. Each allowance is listed in the report with
 its reason.
 
@@ -55,13 +55,13 @@ its reason.
 | Lob | lob-openapi `3d9baef` (1.22.0) | 124 | 0 |
 | Mailgun | documentation.mailgun.com, 3.0.0 | 211 | 0 |
 | PayPal | developer.paypal.com: Orders 2.36, Payments 2.12, Webhooks 1.11 | 383 | 0 |
-| Quo | cdn.quo.com: 2026-03-30 and v1 | 250 | 0 |
+| Quo | cdn.quo.com: 2026-03-30 and v1 | 249 | 0 |
 | Resend | resend-openapi `5ac8a5f` (1.5.1) | 248 | 0 |
 | Square | connect-api-specification `674f83e` (2026-11-18) | 262 | 0 |
-| Stripe | stripe/openapi `0f6d4df` (2026-11-18.endive) | 1,097 | 0 |
-| Twilio | twilio-oai `090e165` | 542 | 0 |
-| Vercel | openapi.vercel.sh, downloaded 2026-11-27 | 77 | 0 |
+| Stripe | stripe/openapi `0f6d4df` (2026-11-18.endive) | 1,096 | 0 |
+| Twilio | twilio-oai `090e165` | 573 | 0 |
+| Vercel | openapi.vercel.sh, downloaded 2026-12-05 | 77 | 0 |
 
-The other ten fakes (OpenAI, Anthropic, fal, Clerk, GitHub, Linear, QuickBooks, Zoho Books, Meta, ABC Supply) have no
-conformance config: they are checked by the server suite, through the vendors' SDKs where one exists. Clerk, GitHub,
-Zoho and OpenAI publish API descriptions that a config could use.
+The other sixteen fakes (OpenAI, Anthropic, fal, Clerk, GitHub, Linear, QuickBooks, Zoho Books, Meta, ABC Supply, AWS,
+Slack, Microsoft, Apple, Okta, MongoDB Atlas) have no conformance config: they are checked by the server suite, through
+the vendors' SDKs where one exists. Clerk, GitHub, Zoho and OpenAI publish API descriptions that a config could use.

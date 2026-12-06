@@ -7,6 +7,7 @@ import type { ServerConfig } from "./config.js";
 import { isLoopback, isPrivateHost } from "./config.js";
 import type { DeliveryRef, SignArgs, WebhookEvent } from "./define-app.js";
 import { makeId } from "./ids.js";
+import { VERSION } from "./version.js";
 import type { Relay, RelayOutcome } from "./relay.js";
 import type { DeliveryRow, Store } from "./store.js";
 
@@ -141,7 +142,7 @@ export class WebhookEngine {
       const body = restamp ? restamp({ body: d.payload, payload: safeParse(d.payload, d.contentType), contentType: d.contentType, event: d.event, attempt: d.attempts + 1, nowMs: Date.now() }) : d.payload;
       const headers: Record<string, string> = {
         "content-type": d.contentType,
-        "user-agent": "Lookalyke/0.1 (+webhooks)",
+        "user-agent": `Lookalyke/${VERSION} (+webhooks)`,
         "x-lookalyke-delivery": d.id,
         ...(sign && d.secret ? sign({ secret: d.secret, url: d.url, body, payload: safeParse(body, d.contentType), contentType: d.contentType, event: d.event, deliveryId: d.id, timestamp, attempt: d.attempts + 1, firstSentAt: d.createdAt, lastStatus: d.attempts > 0 ? d.statusCode : null, lastError: d.attempts > 0 ? d.error : null }) : {}),
         ...d.headers,

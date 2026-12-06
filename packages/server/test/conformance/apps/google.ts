@@ -15,7 +15,7 @@
 import { fromDiscovery } from "../google-discovery.js";
 import type { AppConformance, Issue, ResponseSeen, SpecSource } from "../types.js";
 
-const FETCHED = "fetched 2026-11-27";
+const FETCHED = "fetched 2026-12-05";
 const disc = (name: string, url: string, revision: string, errors: "legacy" | "aip193"): SpecSource => ({
   name,
   url,

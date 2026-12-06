@@ -1133,7 +1133,9 @@ describe("Google as one app made of six parts", () => {
   it("Gemini and Maps do not take just any token-shaped string: it has to be one this sandbox issued, with a scope that fits", async () => {
     const body = JSON.stringify({ contents: [{ parts: [{ text: "hi" }] }] });
     const url = `${base()}/v1beta/models/gemini-2.5-flash:generateContent`;
-    const fake = await fetch(url, { method: "POST", headers: { authorization: "Bearer ya29.lkt_main_NotARealTokenAtAll1234567890", "content-type": "application/json" }, body });
+    // Signed for this sandbox (so it gets past the key check), but never issued by Google here.
+    const unknown = srv.core.withLk(srv.sandbox.id, "google", (lk) => lk.token("ya29."));
+    const fake = await fetch(url, { method: "POST", headers: { authorization: `Bearer ${unknown}`, "content-type": "application/json" }, body });
     expect(fake.status).toBe(401);
     expect((await jsonOf(fake)).error.status).toBe("UNAUTHENTICATED");
     const profileOnly = await signIn({ scope: "openid email profile" });
@@ -1142,7 +1144,7 @@ describe("Google as one app made of six parts", () => {
     const ok = await signIn({ scope: "openid https://www.googleapis.com/auth/generative-language.retriever" });
     const allowed = await fetch(url, { method: "POST", headers: { authorization: `Bearer ${ok.access_token}`, "content-type": "application/json" }, body });
     expect(allowed.status).toBe(200);
-    const legacy = await jsonOf(await fetch(`${base()}/maps/api/geocode/json?address=14%20Orchard%20Lane`, { headers: { authorization: "Bearer ya29.lkt_main_NotARealTokenAtAll1234567890" } }));
+    const legacy = await jsonOf(await fetch(`${base()}/maps/api/geocode/json?address=14%20Orchard%20Lane`, { headers: { authorization: `Bearer ${unknown}` } }));
     expect(legacy.status).toBe("REQUEST_DENIED");
   });
 

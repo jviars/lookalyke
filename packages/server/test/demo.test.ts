@@ -225,7 +225,8 @@ describe("demo mode: the live script", () => {
       const fresh = () => events(srv).then((all) => all.filter((e) => !/^(evt_|req_demo_|whd_demo_)/.test(e.id)));
       // One of each, in the order the script goes through them.
       const got = await (async () => {
-        const end = Date.now() + 4000;
+        // Returns as soon as every app has a request. CI's conformance run checks each answer as well, so it can be slow.
+        const end = Date.now() + 30_000;
         for (;;) {
           const rows = await fresh();
           const apps = new Set(rows.map((r) => r.appId));
@@ -245,7 +246,7 @@ describe("demo mode: the live script", () => {
     } finally {
       await srv.stop();
     }
-  });
+  }, 40_000);
 
   it("stops when told to, and not before", async () => {
     process.env.LOOKALYKE_DEMO_TICK_MS = "20";

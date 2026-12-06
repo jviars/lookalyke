@@ -59,6 +59,23 @@ describe("keys and sandboxes", () => {
     expect(((await r.json()) as any).error.code).toBe("e401");
   });
 
+  it("stops reading a body at 25 MB and answers 413 in the service's format", async () => {
+    const big = await srv.fetch(new Request(`${srv.url}/demo/things`, { method: "POST", headers: { authorization: `Bearer ${srv.sandbox.secretKey}` }, body: Buffer.alloc(25 * 1024 * 1024 + 1) }));
+    expect(big.status).toBe(413);
+    expect(((await big.json()) as any).error.code).toBe("e413");
+    const told = await srv.fetch(new Request(`${srv.url}/demo/things`, { method: "POST", headers: { authorization: `Bearer ${srv.sandbox.secretKey}`, "content-length": String(1e9) }, body: "{}" }));
+    expect(told.status).toBe(413);
+    expect((await call("/things", { method: "POST", json: { name: "small" } })).status).toBe(201);
+  });
+
+  it("takes a token an app issued, and refuses one made up to name a sandbox", async () => {
+    const issued = srv.core.withLk(srv.sandbox.id, "demo", (lk) => lk.token("tok."));
+    expect((await call("/things", { key: issued })).status).toBe(200);
+    for (const forged of [`lkt_${srv.sandbox.id}_aaaaaaaa`, `lkt_${srv.sandbox.id}_${"a".repeat(30)}`, issued.replace(/.$/, (ch) => (ch === "0" ? "1" : "0"))]) {
+      expect((await call("/things", { key: forged })).status, forged).toBe(401);
+    }
+  });
+
   it("refuses a request with no key", async () => {
     const r = await fetch(`${srv.url}/demo/things`);
     expect(r.status).toBe(401);
@@ -142,6 +159,21 @@ describe("the log", () => {
   it("puts a request id on the response", async () => {
     const r = await call("/things");
     expect(r.headers.get("x-lookalyke-request")).toMatch(/^req_/);
+  });
+
+  it("keeps keepDays of it, and lets run-out sign-ins go", async () => {
+    const store = srv.core.store;
+    const old = (await call("/things")).headers.get("x-lookalyke-request")!;
+    const recent = (await call("/things")).headers.get("x-lookalyke-request")!;
+    store.db.prepare("update requests set at = ? where id = ?").run(srv.core.clock() - 15 * 24 * 3600_000, old);
+    const person = store.createAccount({ email: "pruned@example.com", name: "Pruned", passwordHash: null, owner: false });
+    store.createSession(person.id, "expired-hash", Date.now() - 1000);
+    store.createSession(person.id, "live-hash", Date.now() + 60_000);
+    srv.core.prune();
+    expect(store.getRequest(old)).toBeNull();
+    expect(store.getRequest(recent)).not.toBeNull();
+    const left = (store.db.prepare("select token_hash from sessions where account_id = ?").all(person.id) as Array<{ token_hash: string }>).map((s) => s.token_hash);
+    expect(left).toEqual(["live-hash"]);
   });
 });
 

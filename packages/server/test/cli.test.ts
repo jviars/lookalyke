@@ -227,6 +227,22 @@ describe("finding the dashboard", () => {
     const packaged = withIndex(path.join(root, "packages", "server", "dist", "dashboard"));
     expect(resolveDashboardDir({ env: {}, fromUrl: src })).toBe(packaged);
   });
+
+  it("serves only files inside it: a broken escape is a 404, and a folder named like it stays out", async () => {
+    const root = mkdtemp("serve");
+    const dash = withIndex(path.join(root, "dist"));
+    fs.mkdirSync(path.join(root, "dist-old"));
+    fs.writeFileSync(path.join(root, "dist-old", "secret.txt"), "not for you");
+    const srv = await startTestServer({ dashboardDir: dash });
+    try {
+      expect((await fetch(`${srv.url}/index.html`)).status).toBe(200);
+      expect((await fetch(`${srv.url}/%E0%A4%A`)).status).toBe(404);
+      const sneak = await fetch(`${srv.url}/..%2fdist-old%2fsecret.txt`);
+      expect(await sneak.text()).not.toContain("not for you");
+    } finally {
+      await srv.stop();
+    }
+  });
 });
 
 /* ------------------------------------------------------------------ */

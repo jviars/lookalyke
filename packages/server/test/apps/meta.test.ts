@@ -70,7 +70,7 @@ describe("access tokens and Graph's error shape", () => {
   });
 
   it("a sandbox token this sandbox no longer knows is code 190, subcode 467 (not 460, which is a changed password)", async () => {
-    const e = (await j(await g("/v27.0/me", { token: `EAAlkt_${srv.sandbox.id}_neverIssued12345` }))).error;
+    const e = (await j(await g("/v27.0/me", { token: srv.core.withLk(srv.sandbox.id, "meta", (lk) => lk.token("EAA")) }))).error;
     expect(e).toMatchObject({ type: "OAuthException", code: 190, error_subcode: 467, message: "Error validating access token: The session is invalid because the user logged out." });
   });
 

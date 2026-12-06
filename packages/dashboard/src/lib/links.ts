@@ -1,7 +1,3 @@
-/**
- * Where "Help and docs" and "GitHub" go. The handoff leaves the GitHub owner and the docs domain open
- * ("registering lookalyke.dev"), so these are the planned addresses, in one place to change.
- */
-export const DOCS_URL = "https://lookalyke.dev/docs";
-export const GITHUB_URL = "https://github.com/lookalyke/lookalyke";
-export const VERSION = "0.1";
+/** Where "Help and docs" and "GitHub" go. The version shown beside them comes from the server (the store's `version`). */
+export const GITHUB_URL = "https://github.com/jviars/lookalyke";
+export const DOCS_URL = `${GITHUB_URL}/tree/main/docs`;

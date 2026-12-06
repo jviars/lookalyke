@@ -2,6 +2,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Io } from "../src/cli/io.js";
 import { isThisMachine, targetOf } from "../src/cli/listen.js";
+import { isPrivateHost } from "../src/config.js";
 import { runCli } from "../src/cli/main.js";
 import type { RunningServer } from "../src/index.js";
 import { receiver, startTestServer, waitFor } from "./helpers.js";
@@ -101,7 +102,9 @@ describe("lookalyke listen", () => {
 
   it("knows this machine's addresses, and where --forward-to sends a delivery", () => {
     for (const h of ["localhost", "127.0.0.1", "127.8.9.1", "[::1]", "app.localhost"]) expect(isThisMachine(h)).toBe(true);
-    for (const h of ["10.0.0.5", "192.168.1.2", "example.com", "printer.local"]) expect(isThisMachine(h)).toBe(false);
+    for (const h of ["10.0.0.5", "192.168.1.2", "example.com", "printer.local", "127.attacker.example"]) expect(isThisMachine(h)).toBe(false);
+    for (const h of ["127.0.0.1", "10.1.2.3", "172.16.0.9", "192.168.4.4", "printer.local"]) expect(isPrivateHost(h), h).toBe(true);
+    for (const h of ["127.attacker.example", "10.attacker.example", "172.16.attacker.example", "192.168.attacker.example", "8.8.8.8"]) expect(isPrivateHost(h), h).toBe(false);
     expect(targetOf("http://localhost:5183/api/hook?a=1", null).href).toBe("http://localhost:5183/api/hook?a=1");
     expect(targetOf("http://localhost:5183/api/hook?a=1", new URL("http://127.0.0.1:8788")).href).toBe("http://127.0.0.1:8788/api/hook?a=1");
   });

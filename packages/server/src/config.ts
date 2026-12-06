@@ -34,11 +34,12 @@ export interface ServerConfig {
 }
 
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
-export const isLoopback = (host: string) => LOOPBACK.has(host) || /^127\./.test(host);
+// Whole IPv4 addresses only: "127.example.com" is a name anyone can register, not this machine.
+export const isLoopback = (host: string) => LOOPBACK.has(host) || /^127(\.\d{1,3}){3}$/.test(host);
 /** Loopback or a private network (10/8, 172.16/12, 192.168/16, *.local): what a hosted copy can't reach, and `lookalyke listen` can. */
 export const isPrivateHost = (host: string) => {
   const h = host.toLowerCase().replace(/^\[|\]$/g, "");
-  return isLoopback(h) || h === "::1" || /^10\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h) || /^192\.168\./.test(h) || /\.local\.?$/.test(h) || /\.localhost\.?$/.test(h);
+  return isLoopback(h) || h === "::1" || /^10(\.\d{1,3}){3}$/.test(h) || /^172\.(1[6-9]|2\d|3[01])(\.\d{1,3}){2}$/.test(h) || /^192\.168(\.\d{1,3}){2}$/.test(h) || /\.local\.?$/.test(h) || /\.localhost\.?$/.test(h);
 };
 
 export const DEFAULT_APPS = ["stripe", "twilio", "quo", "resend", "openai", "anthropic", "cloudflare", "fal", "abc-supply", "google"];

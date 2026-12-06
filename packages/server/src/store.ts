@@ -552,6 +552,11 @@ export class Store {
   deleteSession(tokenHash: string) {
     this.db.prepare("delete from sessions where token_hash = ?").run(tokenHash);
   }
+  /** Sessions and unused invites that have run out. */
+  pruneExpired(at: number) {
+    this.db.prepare("delete from sessions where expires_at <= ?").run(at);
+    this.db.prepare("delete from invites where used_by is null and expires_at <= ?").run(at);
+  }
   deleteSessionsFor(accountId: string, exceptTokenHash?: string) {
     if (exceptTokenHash) this.db.prepare("delete from sessions where account_id = ? and token_hash != ?").run(accountId, exceptTokenHash);
     else this.db.prepare("delete from sessions where account_id = ?").run(accountId);

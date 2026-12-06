@@ -7,7 +7,7 @@
  */
 import type { AppConformance, Issue, ResponseSeen, SpecSource } from "../types.js";
 
-const DOWNLOADED = "downloaded 2026-11-27";
+const DOWNLOADED = "downloaded 2026-12-05";
 
 /**
  * A few `pattern`s in PayPal's descriptions (the email address one, two invoice/description ones) are not valid

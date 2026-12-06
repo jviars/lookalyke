@@ -59,6 +59,13 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const LOCAL_NAMES = new Set(["localhost", "127.0.0.1", "::1"]);
 const isLocalAddress = (a: string) => a === "local" || a === "::1" || a === "localhost" || /^127\./.test(a);
 
+/**
+ * Where tries are counted from. Behind a proxy (Railway, Tailscale) every request arrives from the proxy, so counting
+ * by the peer would let one person's tries lock everyone out; count by the address the proxy names (the last it added).
+ * A caller who sets these headers itself only spreads its tries: the per-email limit is keyed by the real peer.
+ */
+const triesFrom = (c: Context): string => c.req.header("x-forwarded-for")?.split(",").at(-1)?.trim() || c.req.header("x-real-ip")?.trim() || clientIp(c);
+
 export const normEmail = (v: unknown): string => (typeof v === "string" ? v.trim().toLowerCase() : "");
 
 /** "just now", "5 min ago", "3 hours ago", "yesterday", "3 days ago". */
@@ -207,7 +214,7 @@ export class Auth {
 
   /** A small ceiling per address on the routes that let strangers try (passkey sign-in). */
   throttleIp(c: Context) {
-    if (!this.ipLimiter.hit(`ip|${clientIp(c)}`)) throw new HttpError(429, "Too many tries. Wait a few minutes and try again.", {}, { "Retry-After": "600" });
+    if (!this.ipLimiter.hit(`ip|${triesFrom(c)}`)) throw new HttpError(429, "Too many tries. Wait a few minutes and try again.", {}, { "Retry-After": "600" });
   }
 
   signInFirst(): HttpError {
@@ -327,9 +334,8 @@ export class Auth {
   /** Password sign-in. The same answer for a wrong password and an unknown email, and the same work for both. */
   signIn(c: Context, emailIn: unknown, password: unknown): AccountRow {
     const email = normEmail(emailIn);
-    const ip = clientIp(c);
-    const key = `${ip}|${email}`;
-    if (!this.ipLimiter.hit(ip) || !this.signInLimiter.hit(key)) {
+    const key = `${clientIp(c)}|${email}`;
+    if (!this.ipLimiter.hit(triesFrom(c)) || !this.signInLimiter.hit(key)) {
       throw new HttpError(429, "Too many sign-in attempts. Wait a few minutes and try again.", {}, { "Retry-After": "600" });
     }
     const account = email ? this.core.store.getAccountByEmail(email) : null;

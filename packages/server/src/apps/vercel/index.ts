@@ -118,6 +118,28 @@ export default defineApp<VercelState>({
       extend: (parts) => {
         extendWebhookApi(parts);
         const vs = getVercelStore(parts.store);
+        // Vercel lists each deployment with `id` (the same as `uid`), the account that owns it (`ownerId`), and its `team`.
+        // A personal account's deployments name the account itself, as its Hobby team.
+        // (emulate's router gives a middleware no answer to change, so this asks the plugin's own list and fills that in.)
+        const inner = new WeakSet<Request>();
+        const owned = async (c: any, next: () => Promise<void>) => {
+          if (c.req.method !== "GET" || inner.has(c.req.raw)) return next();
+          const req = new Request(c.req.raw.url, { headers: c.req.raw.headers });
+          inner.add(req);
+          const res: Response = await parts.app.fetch(req);
+          const j: any = res.status === 200 ? await res.clone().json().catch(() => null) : null;
+          if (!Array.isArray(j?.deployments)) return res;
+          j.deployments = j.deployments.map((d: any) => {
+            const owner = vs.projects.findOneBy("uid", d.projectId)?.accountId;
+            const team = owner ? vs.teams.findOneBy("uid", owner) : undefined;
+            const user = owner && !team ? vs.users.findOneBy("uid", owner) : undefined;
+            const scope = team ? { id: team.uid, name: team.name, slug: team.slug, avatar: team.avatar } : user ? { id: user.uid, name: user.name ?? user.username, slug: user.username, avatar: user.avatar } : null;
+            return { id: d.uid, ...(owner ? { ownerId: owner } : {}), ...(scope ? { team: dropNulls(scope, ["avatar"]) } : {}), ...d };
+          });
+          return withResponseBody(res, JSON.stringify(j));
+        };
+        parts.app.use("/v6/deployments", owned);
+        parts.app.use("/v7/deployments", owned);
         // Reachable only from inside (a trigger): add a deployment in a given state and send its events.
         parts.app.post("/__lookalyke/deployments", async (c: any) => {
           const lk = currentLk();

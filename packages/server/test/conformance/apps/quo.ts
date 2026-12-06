@@ -6,7 +6,7 @@
 import { oneOfAsAnyOf } from "../transforms.js";
 import type { AppConformance, SpecSource } from "../types.js";
 
-const DOWNLOADED = "downloaded 2026-11-27";
+const DOWNLOADED = "downloaded 2026-12-05";
 
 /**
  * Two repairs, both where the description disagrees with itself and with api.quo.com:

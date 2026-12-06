@@ -169,10 +169,19 @@ test.describe("Activity (live, in a sandbox of its own)", () => {
     await expect(failed).toBeVisible();
     await expect(page.getByRole("tab", { name: /^Needs a look [1-9]/ })).toBeVisible();
 
-    // one trigger sends several events (invoice.paid, payment_intent.succeeded, ...): each failed on its own
+    // one trigger sends several events (invoice.paid, payment_intent.succeeded, ...): each failed on its own.
+    // They go out one after another, so count once the app has stopped getting new ones.
     const buttons = page.getByRole("button", { name: "Send again" });
-    const before = await buttons.count();
-    expect(before).toBeGreaterThan(1);
+    let before = -1;
+    await expect
+      .poll(async () => {
+        const was = before;
+        await page.waitForTimeout(400);
+        before = app.hits.length;
+        return before > 1 && before === was;
+      })
+      .toBe(true);
+    await expect(buttons).toHaveCount(before);
     app.answer(200);
     await failed.getByRole("button", { name: "Send again" }).click();
     await expect(page.getByText("Your app answered 200").first()).toBeVisible();

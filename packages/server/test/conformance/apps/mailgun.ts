@@ -6,7 +6,7 @@
  */
 import type { AppConformance, SpecSource } from "../types.js";
 
-const DOWNLOADED = "downloaded 2026-11-27";
+const DOWNLOADED = "downloaded 2026-12-05";
 
 /**
  * Mailgun's descriptions are generated from its Go types, and where the generator could not describe a type (an
