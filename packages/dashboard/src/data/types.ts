@@ -47,7 +47,6 @@ export interface AppDef {
   path: string;
   /** Services inside this app (Google). When present the sidebar shows them as a submenu. */
   parts?: AppPart[];
-  endpoints?: number;
   /** Optional custom dashboard view (handoff: `panel?: "phone" | "inbox"`). */
   panel?: "phone" | "inbox";
   /** What the Connect panel shows: the fields this app needs and one command to check the connection. */
@@ -70,7 +69,6 @@ export interface AppPart {
   logo: Logo;
   /** Where its calls land under the app's path, e.g. "/v1beta" for Gemini. Shown in the header. */
   path: string;
-  endpoints: number;
 }
 
 export interface TriggerDef {

@@ -150,8 +150,12 @@ describe("Twilio messages through the official SDK", () => {
       return l.length === 3 ? l : null;
     });
     expect(sentAfter).toHaveLength(3);
-    const onDay = await client.messages.list({ dateSent: new Date(), to: "+15550102290" });
+    // Twilio filters by GMT day, not by second: the day's last second finds every text sent that day.
+    const day = Math.floor(sentAfter[0]!.dateSent!.getTime() / 86_400_000) * 86_400_000;
+    const onDay = await client.messages.list({ dateSent: new Date(day + 86_399_000), to: "+15550102290" });
     expect(onDay).toHaveLength(3);
+    const dayBefore = await client.messages.list({ dateSentBefore: new Date(day - 1000), to: "+15550102290" });
+    expect(dayBefore).toHaveLength(0);
   });
 
   it("updates (Body='' erases the words), and deletes; a deleted text is 404 with Twilio's error", async () => {

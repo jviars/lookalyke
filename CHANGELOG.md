@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.2 (December 6, 2026)
+
+- Twilio's `DateSent`, `DateSent<` and `DateSent>` filters on the Messages list work by GMT day, as Twilio's API
+  describes them. Twilio's SDKs send a `Date` with its time of day (`2026-12-06T14:03:09Z`), and before, that matched
+  only texts sent in that one second.
+- The dashboard's app cards no longer show an endpoint count. The counts were typed by hand and fell well short of what
+  each fake answers (Stripe said 38).
+
 ## 0.2.1 (December 6, 2026)
 
 Fixes from a release audit of 0.2.0. Changes an app can notice:

@@ -530,10 +530,13 @@ export function mountMessages(app: FakeApp) {
   });
 }
 
-/** "2024-05-01" is the whole day; "2024-05-01T10:00:00Z" is that second. Returns [from, until) in ms, or null. */
+/**
+ * Twilio filters by GMT day: "2024-05-01" and "2024-05-01T10:00:00Z" (what its SDK sends for a Date) both mean that
+ * whole day. Returns [from, until) in ms, or null.
+ */
 function dateWindow(raw: string | null): [number, number] | null {
-  if (!raw) return null;
-  const t = Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(raw) ? `${raw}T00:00:00Z` : raw);
+  const t = raw ? Date.parse(raw) : Number.NaN;
   if (Number.isNaN(t)) return null;
-  return [t, t + (/^\d{4}-\d{2}-\d{2}$/.test(raw) ? 86_400_000 : 1000)];
+  const day = Math.floor(t / 86_400_000) * 86_400_000;
+  return [day, day + 86_400_000];
 }

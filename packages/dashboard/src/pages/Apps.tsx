@@ -242,7 +242,6 @@ function PopularCard({ app, on, onToggle }: { app: AppDef; on: boolean; onToggle
       <p className="pcard__summary">{app.summary}</p>
       <div className="pcard__foot">
         <span className="mono">{app.path}</span>
-        <span>{app.endpoints} endpoints</span>
       </div>
     </article>
   );

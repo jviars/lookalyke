@@ -1,6 +1,6 @@
 {
   "name": "lookalyke",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Stateful local API stand-ins for development and integration tests.",
   "type": "module",
   "license": "Apache-2.0",

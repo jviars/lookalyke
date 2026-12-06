@@ -160,7 +160,8 @@ app (or that your app registers through the service's own API, for services that
 - The address must be on the **allowed webhook hosts** list. On a copy bound to loopback, addresses on your own machine
   (`localhost:3000`) are allowed without being listed; anything else must be added, in Setup or with
   `LOOKALYKE_ALLOWED_WEBHOOK_HOSTS`. A refused one shows in Activity as a failed delivery with the reason.
-- Make one happen without clicking: `lookalyke trigger stripe payment.succeeded`. Activity shows each delivery, what
+- Make one happen without clicking: `lookalyke trigger stripe payment.succeeded` pays an open invoice (make one first,
+  or start with `--memory --demo` for sample ones). Activity shows each delivery, what
   your app answered, and the retries (after 1 minute, 5, 30 and 2 hours). That schedule is Lookalyke's own and the same
   for every app; each real service keeps its own (Twilio retries once and only when it can't connect, Square keeps
   trying for a day, PayPal for three), so use it to test that your handler copes with a repeat, not to time one.

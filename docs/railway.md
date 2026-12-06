@@ -67,7 +67,7 @@ writable for the unprivileged `node` user, then runs as `node`. You don't need `
 export LOOKALYKE_URL=https://your-domain.up.railway.app
 export LOOKALYKE_ADMIN_TOKEN=...     # see below
 npx lookalyke keys
-npx lookalyke trigger stripe payment.succeeded
+npx lookalyke trigger stripe      # what Stripe can make happen
 ```
 
 The admin token is in the service's volume at `/data/admin-token`. Read it with `railway ssh` (`cat /data/admin-token`),

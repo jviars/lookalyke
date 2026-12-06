@@ -35,7 +35,6 @@ export const CATALOG: AppDef[] = [
     logo: { kind: "icon", icon: "stripe", color: "#635BFF" },
     popular: true,
     path: "/stripe",
-    endpoints: 38,
     docs: "https://docs.stripe.com/api",
     connect: {
       fields: [
@@ -56,7 +55,6 @@ export const CATALOG: AppDef[] = [
     summary: "Payments, customers and catalog items.",
     logo: { kind: "icon", icon: "square" },
     path: "/square",
-    endpoints: 21,
     docs: "https://developer.squareup.com/reference/square",
     connect: {
       fields: [
@@ -75,7 +73,6 @@ export const CATALOG: AppDef[] = [
     summary: "Orders, captures and refunds.",
     logo: { kind: "icon", icon: "paypal" },
     path: "/paypal",
-    endpoints: 14,
     docs: "https://developer.paypal.com/api/rest",
     connect: {
       fields: [
@@ -94,7 +91,6 @@ export const CATALOG: AppDef[] = [
     summary: "Texts, calls and sign-in codes, with delivery updates.",
     logo: { kind: "svg", id: "twilio" },
     path: "/twilio",
-    endpoints: 17,
     panel: "phone",
     docs: "https://www.twilio.com/docs/messaging/api/message-resource",
     number: { e164: "+15550100199", display: "+1 (555) 010-0199" },
@@ -117,7 +113,6 @@ export const CATALOG: AppDef[] = [
     summary: "Business texting. Hold the customer's phone and reply as them.",
     logo: { kind: "svg", id: "quo" },
     path: "/quo",
-    endpoints: 9,
     panel: "phone",
     docs: "https://www.quo.com/docs/mdx/api-reference/introduction",
     number: { e164: "+15550100100", display: "(555) 010-0100" },
@@ -141,7 +136,6 @@ export const CATALOG: AppDef[] = [
     logo: { kind: "icon", icon: "resend" },
     popular: true,
     path: "/resend",
-    endpoints: 11,
     panel: "inbox",
     docs: "https://resend.com/docs/api-reference/introduction",
     connect: {
@@ -162,7 +156,6 @@ export const CATALOG: AppDef[] = [
     summary: "Sending, routes and delivery events.",
     logo: { kind: "icon", icon: "mailgun", color: "#F06B66" },
     path: "/mailgun",
-    endpoints: 12,
     panel: "inbox",
     docs: "https://documentation.mailgun.com/docs/mailgun/get-started",
     connect: {
@@ -182,7 +175,6 @@ export const CATALOG: AppDef[] = [
     summary: "Responses, chat, images and ChatGPT sign-in, with scripted replies.",
     logo: { kind: "svg", id: "openai" },
     path: "/openai",
-    endpoints: 16,
     docs: "https://developers.openai.com/api/reference/overview",
     connect: {
       fields: [
@@ -200,7 +192,6 @@ export const CATALOG: AppDef[] = [
     summary: "Messages, streaming and tool use, with scripted replies.",
     logo: { kind: "icon", icon: "anthropic" },
     path: "/anthropic",
-    endpoints: 6,
     docs: "https://platform.claude.com/docs/en/api/messages",
     connect: {
       fields: [
@@ -218,7 +209,6 @@ export const CATALOG: AppDef[] = [
     summary: "Image models, like tracing roofs on photos, with price lookups.",
     logo: { kind: "svg", id: "fal" },
     path: "/fal",
-    endpoints: 4,
     docs: "https://fal.ai/docs/documentation",
     connect: {
       fields: [
@@ -236,14 +226,13 @@ export const CATALOG: AppDef[] = [
     logo: { kind: "icon", icon: "google", color: "#4285F4" },
     popular: true,
     path: "/google",
-    endpoints: 41,
     parts: [
-      { id: "signin", name: "Sign-in", summary: "Sign in with Google: consent, tokens and the user's profile.", logo: { kind: "icon", icon: "google", color: "#4285F4" }, path: "/o/oauth2", endpoints: 6 },
-      { id: "calendar", name: "Calendar", summary: "Calendars and events, free and busy.", logo: { kind: "icon", icon: "gcalendar", color: "#4285F4" }, path: "/calendar/v3", endpoints: 8 },
-      { id: "drive", name: "Drive", summary: "Files and folders, uploads and downloads.", logo: { kind: "icon", icon: "gdrive", color: "#4285F4" }, path: "/drive/v3", endpoints: 7 },
-      { id: "gmail", name: "Gmail", summary: "Messages, threads, labels and drafts.", logo: { kind: "icon", icon: "gmail", color: "#EA4335" }, path: "/gmail/v1", endpoints: 10 },
-      { id: "gemini", name: "Gemini", summary: "Text and image generation, with scripted replies.", logo: { kind: "icon", icon: "gemini", color: "#8E75B2" }, path: "/v1beta", endpoints: 5 },
-      { id: "maps", name: "Maps", summary: "Geocoding, places and directions.", logo: { kind: "icon", icon: "gmaps", color: "#4285F4" }, path: "/maps/api", endpoints: 5 },
+      { id: "signin", name: "Sign-in", summary: "Sign in with Google: consent, tokens and the user's profile.", logo: { kind: "icon", icon: "google", color: "#4285F4" }, path: "/o/oauth2" },
+      { id: "calendar", name: "Calendar", summary: "Calendars and events, free and busy.", logo: { kind: "icon", icon: "gcalendar", color: "#4285F4" }, path: "/calendar/v3" },
+      { id: "drive", name: "Drive", summary: "Files and folders, uploads and downloads.", logo: { kind: "icon", icon: "gdrive", color: "#4285F4" }, path: "/drive/v3" },
+      { id: "gmail", name: "Gmail", summary: "Messages, threads, labels and drafts.", logo: { kind: "icon", icon: "gmail", color: "#EA4335" }, path: "/gmail/v1" },
+      { id: "gemini", name: "Gemini", summary: "Text and image generation, with scripted replies.", logo: { kind: "icon", icon: "gemini", color: "#8E75B2" }, path: "/v1beta" },
+      { id: "maps", name: "Maps", summary: "Geocoding, places and directions.", logo: { kind: "icon", icon: "gmaps", color: "#4285F4" }, path: "/maps/api" },
     ],
     docs: "https://developers.google.com/identity/protocols/oauth2",
     connect: {
@@ -266,7 +255,6 @@ export const CATALOG: AppDef[] = [
     summary: "Sign-in, repos, issues and webhooks.",
     logo: { kind: "icon", icon: "github" },
     path: "/github",
-    endpoints: 18,
     docs: "https://docs.github.com/en/rest",
     connect: {
       fields: [
@@ -285,7 +273,6 @@ export const CATALOG: AppDef[] = [
     summary: "Users, sessions and organizations.",
     logo: { kind: "icon", icon: "clerk", color: "#6C47FF" },
     path: "/clerk",
-    endpoints: 13,
     docs: "https://clerk.com/docs",
     connect: {
       fields: [
@@ -304,7 +291,6 @@ export const CATALOG: AppDef[] = [
     summary: "Zones and DNS records.",
     logo: { kind: "icon", icon: "cloudflare", color: "#F38020" },
     path: "/cloudflare",
-    endpoints: 7,
     docs: "https://developers.cloudflare.com/api/",
     connect: {
       fields: [
@@ -322,7 +308,6 @@ export const CATALOG: AppDef[] = [
     summary: "Projects, deployments and domains.",
     logo: { kind: "icon", icon: "vercel" },
     path: "/vercel",
-    endpoints: 11,
     docs: "https://vercel.com/docs/rest-api",
     connect: {
       fields: [
@@ -341,7 +326,6 @@ export const CATALOG: AppDef[] = [
     summary: "Customers, invoices and payments.",
     logo: { kind: "icon", icon: "quickbooks", color: "#2CA01C" },
     path: "/quickbooks",
-    endpoints: 15,
     docs: "https://developer.intuit.com/app/developer/qbo/docs/api/accounting/most-commonly-used/account",
     connect: {
       fields: [
@@ -361,7 +345,6 @@ export const CATALOG: AppDef[] = [
     logo: { kind: "icon", icon: "zoho", color: "#E42527", scale: 1.35 },
     community: true,
     path: "/zoho",
-    endpoints: 10,
     connect: {
       fields: [
         F.address("Your app's Zoho accounts address", { env: "ZOHO_ACCOUNTS_URL" }),
@@ -378,7 +361,6 @@ export const CATALOG: AppDef[] = [
     logo: { kind: "icon", icon: "meta", color: "#0467DF" },
     community: true,
     path: "/meta",
-    endpoints: 8,
     docs: "https://developers.facebook.com/docs/graph-api",
     connect: {
       fields: [
@@ -397,7 +379,6 @@ export const CATALOG: AppDef[] = [
     logo: { kind: "svg", id: "lob" },
     community: true,
     path: "/lob",
-    endpoints: 6,
     docs: "https://docs.lob.com/",
     connect: {
       fields: [
@@ -415,7 +396,6 @@ export const CATALOG: AppDef[] = [
     summary: "Product lookups, prices, orders and order-update webhooks.",
     logo: { kind: "svg", id: "abc-supply" },
     path: "/abc-supply",
-    endpoints: 23,
     connect: {
       fields: [
         F.address("Your app sends ABC Supply calls here"),
@@ -434,7 +414,6 @@ export const CATALOG: AppDef[] = [
     logo: { kind: "icon", icon: "linear", color: "#5E6AD2" },
     community: true,
     path: "/linear",
-    endpoints: 12,
     docs: "https://linear.app/developers",
     connect: {
       fields: [
@@ -453,7 +432,6 @@ export const CATALOG: AppDef[] = [
     summary: "S3, SQS, STS, IAM, KMS and Cognito, with real Signature V4 checks.",
     logo: { kind: "svg", id: "aws" },
     path: "/aws",
-    endpoints: 74,
     docs: "https://docs.aws.amazon.com/",
     connect: {
       fields: [
@@ -478,7 +456,6 @@ export const CATALOG: AppDef[] = [
     summary: "Messages, channels, files, events and app installs.",
     logo: { kind: "svg", id: "slack" },
     path: "/slack",
-    endpoints: 63,
     docs: "https://docs.slack.dev/",
     connect: {
       fields: [
@@ -501,7 +478,6 @@ export const CATALOG: AppDef[] = [
     summary: "Sign in with Microsoft (Entra ID) for any tenant, with Graph's /me and /users.",
     logo: { kind: "svg", id: "microsoft" },
     path: "/microsoft",
-    endpoints: 12,
     docs: "https://learn.microsoft.com/entra/identity-platform/v2-oauth2-auth-code-flow",
     connect: {
       fields: [
@@ -523,7 +499,6 @@ export const CATALOG: AppDef[] = [
     summary: "Sign in with Apple: ES256 client secrets, Hide My Email and account-change notifications.",
     logo: { kind: "icon", icon: "apple" },
     path: "/apple",
-    endpoints: 5,
     docs: "https://developer.apple.com/documentation/signinwithapplerestapi",
     connect: {
       fields: [
@@ -545,7 +520,6 @@ export const CATALOG: AppDef[] = [
     summary: "People, groups and apps, Sign in with Okta, service-app tokens and event hooks.",
     logo: { kind: "icon", icon: "okta", color: "#007DC1" },
     path: "/okta",
-    endpoints: 60,
     docs: "https://developer.okta.com/docs/api/",
     connect: {
       fields: [
@@ -568,7 +542,6 @@ export const CATALOG: AppDef[] = [
     summary: "Projects, clusters and database users through the Atlas Administration API, plus the retired Data API.",
     logo: { kind: "icon", icon: "mongodb", color: "#47A248" },
     path: "/mongodb-atlas",
-    endpoints: 30,
     docs: "https://www.mongodb.com/docs/atlas/api/",
     connect: {
       fields: [
