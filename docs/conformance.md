@@ -53,16 +53,16 @@ Resend, and Discord. It also runs the full audit of all twelve, flags any new fi
 A failed server test, unexplained finding, or selected app with zero observations makes the command exit nonzero.
 Use an allowance only for an intentional emulator behavior or a documented difference between published sources.
 
-## Verification on December 6, 2026
+## Verification on December 12, 2026
 
-The full run passed all 1,403 server tests. The conformance report recorded the following results for traffic
+The full run passed all 1,512 server tests. The conformance report recorded the following results for traffic
 observed during those tests, with no unexplained difference in any app. Each allowance is listed in the report with
 its reason.
 
 | App | Description checked against | Response and webhook observations | Unexplained differences |
 | --- | --- | ---: | ---: |
 | Cloudflare | api-schemas `904c543` (2026-11-27) | 129 | 0 |
-| Discord | discord-api-spec `6542300` (2026-11-24) | 144 | 0 |
+| Discord | discord-api-spec `6542300` (2026-11-24) | 212 | 0 |
 | Google | discovery revisions of 2026-11-16 to 11-26; Maps 1.22.5 | 324 | 0 |
 | Lob | lob-openapi `3d9baef` (1.22.0) | 124 | 0 |
 | Mailgun | documentation.mailgun.com, 3.0.0 | 211 | 0 |
@@ -70,8 +70,8 @@ its reason.
 | Quo | cdn.quo.com: 2026-03-30 and v1 | 250 | 0 |
 | Resend | resend-openapi `5ac8a5f` (1.5.1) | 248 | 0 |
 | Square | connect-api-specification `674f83e` (2026-11-18) | 262 | 0 |
-| Stripe | stripe/openapi `0f6d4df` (2026-11-18.endive) | 1,096 | 0 |
-| Twilio | twilio-oai `090e165` | 587 | 0 |
+| Stripe | stripe/openapi `0f6d4df` (2026-11-18.endive) | 1,191 | 0 |
+| Twilio | twilio-oai `090e165` | 593 | 0 |
 | Vercel | openapi.vercel.sh, downloaded 2026-12-05 | 77 | 0 |
 
 The other sixteen fakes (OpenAI, Anthropic, fal, Clerk, GitHub, Linear, QuickBooks, Zoho Books, Meta, ABC Supply, AWS,

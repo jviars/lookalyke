@@ -1,6 +1,6 @@
 # Lookalyke
 
-Lookalyke runs stateful stand-ins for Stripe, Twilio, OpenAI, Resend, and 23 other services. Use it to exercise
+Lookalyke runs stateful stand-ins for Stripe, Twilio, OpenAI, Resend, and 24 other services. Use it to exercise
 your app's integrations locally, inspect requests, trigger webhooks, and simulate failures. Use synthetic data
 and sandbox keys in development and tests.
 

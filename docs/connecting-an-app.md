@@ -117,6 +117,13 @@ Stripe's own test cards work: every card number and `pm_card_…` / `tok_…` na
 act out 3D Secure, Radar, disputes and later-settling refunds are taken as ordinary cards: they pay or decline at once,
 and none of that is acted out. `stripe.webhooks.constructEvent` accepts the webhooks with `STRIPE_WEBHOOK_SECRET`.
 
+A payment made with `capture_method: "manual"` holds the money until you capture it (Activity calls it a hold), and a
+capture can take less than the hold. A marketplace that pays the businesses it works with can use Connect:
+`stripe.accounts.create` makes a connected account that is ready at once (every capability it asks for is active, and
+an account link goes straight to your `return_url`), `stripe.transfers.create` sends money to it, from a captured
+charge with `source_transaction` or from the available balance, and `stripe.transfers.createReversal` takes some or all
+of it back. Destination charges, application fees and the `Stripe-Account` header are not covered.
+
 ### Twilio
 
 ```ts
