@@ -31,7 +31,7 @@ export const CATALOG: AppDef[] = [
     id: "stripe",
     name: "Stripe",
     category: "Payments",
-    summary: "Customers, invoices, saved cards, refunds and payouts. Sends signed webhooks.",
+    summary: "Customers, invoices, saved cards, refunds, payouts and Connect transfers. Sends signed webhooks.",
     logo: { kind: "svg", id: "stripe" },
     popular: true,
     path: "/stripe",

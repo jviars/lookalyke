@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.2.33 (December 12, 2026)
+
+- **Stripe Connect transfers.** A platform can now pay the businesses it works with: `POST /v1/accounts` makes a
+  Standard, Express or Custom connected account, ready at once (every capability it asks for is active, with no
+  onboarding to finish), and `GET`, update, list and delete work on it. `POST /v1/account_links` answers with a link
+  that goes straight to your `return_url`.
+- `POST /v1/transfers` sends money from the platform's balance to a connected account, in Stripe's shape and with its
+  refusals: an unknown destination, a destination without the transfers capability, an uncaptured charge as
+  `source_transaction`, more than is left on that charge, or more than the available balance without one. A transfer
+  tied to a charge may use that charge's money before it is available, as on Stripe. Idempotency keys work as for
+  every other call.
+- `POST /v1/transfers/:id/reversals` takes some or all of a transfer back; reversals can be listed, read and given
+  metadata, and the transfer shows `amount_reversed`, `reversed` and its reversals. New events: `transfer.created`,
+  `transfer.updated`, `transfer.reversed` and `account.updated`. Transfers show in Stripe's **Saved data**.
+- A payment made with `capture_method: manual` now reads as a hold in Activity ("Hold $61.00", "Put a $61.00 hold
+  on card ending 4242 ... to capture later") instead of a charge, since no money moves until it is captured.
+- Still not covered: destination charges, application fees, requests made on a connected account with
+  `Stripe-Account`, and Accounts v2 (`/v2/core/accounts`).
+
 ## 0.2.32 (December 6, 2026)
 
 - **API keys** for scripts and AI agents. In the dashboard, **API keys** (in the sidebar, and linked from Setup) makes

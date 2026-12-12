@@ -7,7 +7,7 @@
  */
 import crypto from "node:crypto";
 import type { FakeApp, Lk, SignArgs } from "../../define-app.js";
-import { invNo, show, showList, who } from "./render.js";
+import { accountName, invNo, show, showList, who } from "./render.js";
 import { route } from "./routes.js";
 import type { Rec, StripeState } from "./state.js";
 import { API_VERSION, arr, atVersion, bad, bool, byId, clean, expandOf, listOf, meta, money, need, newId, noSuch, params, pid, reqInfo, secs, signingSecret, stamp, str } from "./util.js";
@@ -60,6 +60,10 @@ export const STRIPE_EVENTS = [
   "payout.created",
   "payout.paid",
   "payout.canceled",
+  "transfer.created",
+  "transfer.updated",
+  "transfer.reversed",
+  "account.updated",
 ];
 
 const MAX_EVENTS = 300;
@@ -109,6 +113,10 @@ function aboutEvent(lk: Lk<StripeState>, type: string, o: Rec): string {
       return `${type}${o.customer ? ` for ${who(st, o.customer)}` : ""}`;
     case "product":
       return `${type} for ${o.name}`;
+    case "transfer":
+      return `${type} for ${amount(o.amount, o.currency)} to ${accountName(byId(st.accounts, o.destination), o.destination)}`;
+    case "account":
+      return `${type} for ${accountName(o)}`;
     case "checkout.session":
       return `${type} for ${money(o.amount_total ?? 0, o.currency ?? "usd")}${o.customer ? `, ${who(st, o.customer)}` : ""}`;
     default:

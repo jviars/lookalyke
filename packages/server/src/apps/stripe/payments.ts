@@ -169,14 +169,20 @@ export function attemptCharge(lk: Lk<StripeState>, a: Attempt): Attempted {
 }
 
 /** The words in Activity for a payment that went through or did not. */
-export function paymentNote(lk: Lk<StripeState>, r: Attempted, o: { pm: Rec; customer?: string | null; invoice?: Rec; amount: number; currency: string; title?: string }): void {
+export function paymentNote(lk: Lk<StripeState>, r: Attempted, o: { pm: Rec; customer?: string | null; invoice?: Rec; amount: number; currency: string; title?: string; hold?: boolean }): void {
   const st = lk.state;
   const name = o.customer ? who(st, o.customer) : null;
   const card = cardLabel(o.pm);
-  const what = o.invoice ? `invoice ${invNo(o.invoice)}${name ? `, ${name}` : ""}, ${money(o.amount, o.currency)}` : `a ${money(o.amount, o.currency)} payment${name ? `, ${name}` : ""}`;
-  const title = o.title ?? (o.invoice ? (o.invoice.number ? `Pay invoice ${invNo(o.invoice)}` : "Pay an invoice") : `Charge ${money(o.amount, o.currency)}`);
+  const what = o.invoice ? `invoice ${invNo(o.invoice)}${name ? `, ${name}` : ""}, ${money(o.amount, o.currency)}` : `a ${money(o.amount, o.currency)} ${o.hold ? "hold" : "payment"}${name ? `, ${name}` : ""}`;
+  // A manual-capture payment only holds the money until it is captured, so Activity calls it a hold.
+  const title = o.title ?? (o.invoice ? (o.invoice.number ? `Pay invoice ${invNo(o.invoice)}` : "Pay an invoice") : `${o.hold ? "Hold" : "Charge"} ${money(o.amount, o.currency)}`);
   if (r.ok) {
-    lk.note({ sentence: o.invoice ? `${card} paid invoice ${invNo(o.invoice)}${name ? `, ${name}` : ""}, ${money(o.amount, o.currency)}` : `Charged ${name ?? "a card"} ${money(o.amount, o.currency)} on ${card.toLowerCase()}`, title, tag: "payments" });
+    const sentence = o.invoice
+      ? `${card} paid invoice ${invNo(o.invoice)}${name ? `, ${name}` : ""}, ${money(o.amount, o.currency)}`
+      : o.hold
+        ? `Put a ${money(o.amount, o.currency)} hold on ${card.toLowerCase()}${name ? ` for ${name}` : ""}, to capture later`
+        : `Charged ${name ?? "a card"} ${money(o.amount, o.currency)} on ${card.toLowerCase()}`;
+    lk.note({ sentence, title, tag: "payments" });
     return;
   }
   const d = r.decline!;
@@ -329,7 +335,7 @@ export function confirmIntent(lk: Lk<StripeState>, pi: Rec, p: Rec, o: { force?:
     pi.last_payment_error = paymentError(lk, r);
     emitEvent(lk, "payment_intent.payment_failed", pi, { previous: changed(before, pi) });
     links.onIntentFailed(lk, pi, r.charge);
-    paymentNote(lk, r, { pm, customer: pi.customer, invoice: inv, amount: pi.amount, currency: pi.currency });
+    paymentNote(lk, r, { pm, customer: pi.customer, invoice: inv, amount: pi.amount, currency: pi.currency, hold: !captures(pi) });
     return declineError(lk, r, { payment_intent: show(lk, pi) });
   }
   pi.payment_method = pm.id;
@@ -349,7 +355,7 @@ export function confirmIntent(lk: Lk<StripeState>, pi: Rec, p: Rec, o: { force?:
   }
   emitEvent(lk, pi.status === "succeeded" ? "payment_intent.succeeded" : "payment_intent.amount_capturable_updated", pi, { previous: changed(before, pi) });
   links.onIntentSucceeded(lk, pi, r.charge);
-  if (!o.quiet) paymentNote(lk, r, { pm, customer: pi.customer, invoice: inv, amount: pi.amount, currency: pi.currency });
+  if (!o.quiet) paymentNote(lk, r, { pm, customer: pi.customer, invoice: inv, amount: pi.amount, currency: pi.currency, hold: !captures(pi) });
   return pi;
 }
 

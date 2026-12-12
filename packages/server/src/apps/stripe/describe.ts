@@ -4,8 +4,8 @@
  * and for what went wrong ("Couldn't pay invoice in_x: No such invoice (Stripe answered 404)").
  */
 import { describer, plural, type DescribeCtx } from "../kit.js";
-import { invNo, who } from "./render.js";
-import { money } from "./util.js";
+import { accountName, invNo, who } from "./render.js";
+import { byId, money } from "./util.js";
 
 const count = (c: DescribeCtx) => (Array.isArray(c.res?.data) ? c.res.data.length : 0);
 const name = (c: DescribeCtx) => (c.res?.name || c.res?.email || c.params.id) as string;
@@ -116,6 +116,19 @@ export const describeStripe = describer(
     /* ----- money ----- */
     ["GET /v1/account", (c) => ({ title: "Read the account", ok: `Read the Stripe account (${c.res?.business_profile?.name ?? "this sandbox"})`, cant: "read the account" })],
     ["GET /v1/accounts/:id", (c) => ({ title: "Read the account", ok: `Read the Stripe account (${c.res?.business_profile?.name ?? "this sandbox"})`, cant: `read account ${c.params.id}` })],
+    ["GET /v1/accounts", (c) => ({ title: "List connected accounts", ok: `Listed ${plural(count(c), "connected account")}`, cant: "list connected accounts" })],
+    ["POST /v1/accounts/:id", (c) => ({ title: "Update connected account", ok: `Updated connected account ${accountName(c.res, c.params.id)}`, cant: `update account ${c.params.id}` })],
+    ["DELETE /v1/accounts/:id", (c) => ({ title: "Delete connected account", ok: `Deleted connected account ${c.params.id}`, cant: `delete account ${c.params.id}` })],
+    ["POST /v1/accounts", () => ({ title: "Add connected account", ok: "Made a connected account", cant: "make a connected account" })],
+    ["POST /v1/account_links", () => ({ title: "Make an onboarding link", ok: "Made an onboarding link", cant: "make an onboarding link" })],
+    ["POST /v1/transfers/:id/reversals/:rev", () => ({ title: "Change a reversal", ok: "Changed a transfer reversal", cant: "change a transfer reversal" })],
+    ["GET /v1/transfers/:id/reversals/:rev", (c) => ({ title: "Look up a reversal", ok: `Looked up a ${money(c.res?.amount ?? 0, c.res?.currency ?? "usd")} reversal`, cant: `look up reversal ${c.params.rev}` })],
+    ["POST /v1/transfers/:id/reversals", (c) => ({ title: "Reverse a transfer", ok: `Took back ${money(c.res?.amount ?? 0, c.res?.currency ?? "usd")} of a transfer`, cant: `reverse transfer ${c.params.id}` })],
+    ["GET /v1/transfers/:id/reversals", (c) => ({ title: "List reversals", ok: `Listed ${plural(count(c), "reversal")} of a transfer`, cant: `list the reversals of ${c.params.id}` })],
+    ["POST /v1/transfers/:id", () => ({ title: "Change a transfer", ok: "Changed a transfer", cant: "change a transfer" })],
+    ["GET /v1/transfers/:id", (c) => ({ title: "Look up a transfer", ok: `Looked up a ${money(c.res?.amount ?? 0, c.res?.currency ?? "usd")} transfer to ${accountName(byId(c.lk.state.accounts ?? [], c.res?.destination), c.res?.destination)}`, cant: `look up transfer ${c.params.id}` })],
+    ["POST /v1/transfers", (c) => ({ title: "Transfer", ok: `Sent ${money(c.res?.amount ?? 0, c.res?.currency ?? "usd")} to a connected account`, cant: "send a transfer" })],
+    ["GET /v1/transfers", (c) => ({ title: "List transfers", ok: `Listed ${plural(count(c), "transfer")}${filter(c, "destination", "to")}`, cant: "list transfers" })],
     ["GET /v1/balance", (c) => ({ title: "Read balance", ok: `Read the balance (${money(c.res?.available?.[0]?.amount ?? 0, c.res?.available?.[0]?.currency ?? "usd")} available)`, cant: "read the balance" })],
     ["GET /v1/balance_transactions/:id", () => ({ title: "Read a balance change", ok: "Read a balance change", cant: "read a balance change" })],
     ["GET /v1/balance_transactions", (c) => ({ title: "List balance changes", ok: `Listed ${plural(count(c), "balance change")}`, cant: "list balance changes" })],

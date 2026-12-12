@@ -42,6 +42,10 @@ export interface StripeState {
   events: Rec[];
   endpoints: Rec[];
   checkoutSessions: Rec[];
+  /** Connect: the platform's connected accounts, its transfers to them, and reversals of those. */
+  accounts: Rec[];
+  transfers: Rec[];
+  transferReversals: Rec[];
   /** Idempotency-Key -> what the first request answered. */
   idempotency: Record<string, { fp: string; status: number; body: string; at: number; requestId: string }>;
   /** Ids that were deleted (a deleted customer still answers `{ deleted: true }`). */
@@ -70,6 +74,9 @@ export const freshState = (): StripeState => ({
   events: [],
   endpoints: [],
   checkoutSessions: [],
+  accounts: [],
+  transfers: [],
+  transferReversals: [],
   idempotency: {},
   deleted: {},
   seed: null,
@@ -87,6 +94,10 @@ export const defaultSettings = (): StripeSettings => ({ cardOutcome: "success", 
 /** First use: the account exists (its id, its invoice prefix, the bank payouts go to). */
 export function boot(lk: Lk<StripeState>) {
   const st = lk.state;
+  // Sandboxes saved before Connect was added have no lists for it.
+  st.accounts ??= [];
+  st.transfers ??= [];
+  st.transferReversals ??= [];
   if (st.booted) return;
   st.booted = true;
   const now = secs(lk.now());

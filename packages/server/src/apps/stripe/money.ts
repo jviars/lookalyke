@@ -30,7 +30,7 @@ export function addBalanceTxn(lk: Lk<StripeState>, o: { type: string; amount: nu
     fee,
     fee_details: fee ? [{ amount: fee, application: null, currency: o.currency, description: "Stripe processing fees", type: "stripe_fee" }] : [],
     net: o.amount - fee,
-    reporting_category: o.type === "payout_cancel" ? "payout_reversal" : o.type,
+    reporting_category: o.type === "payout_cancel" ? "payout_reversal" : o.type === "transfer_refund" ? "transfer_reversal" : o.type,
     source: o.source,
     status: "available",
     type: o.type,
@@ -147,7 +147,12 @@ export function mountMoneyRoutes(app: FakeApp) {
   });
 
   r.get("/v1/accounts/:id", async (c, lk) => {
-    if (pid(c) !== lk.state.account.id) return noSuch("account", pid(c));
+    if (pid(c) !== lk.state.account.id) {
+      // A connected account (see transfers.ts).
+      const acct = byId(lk.state.accounts, pid(c)) ?? noSuch("account", pid(c));
+      const p = await params(c);
+      return Response.json(show(lk, acct, expandOf(p)));
+    }
     lk.note({ sentence: `Read the Stripe account (${lk.state.account.name})`, title: "Read the account" });
     return Response.json(accountObject(lk));
   });

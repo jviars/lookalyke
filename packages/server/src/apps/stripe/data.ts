@@ -1,9 +1,9 @@
 /**
- * The Saved data tab: customers, invoices, saved cards, payments and payouts, read from the fake's own records.
+ * The Saved data tab: customers, invoices, saved cards, payments, payouts and Connect transfers, read from the fake's own records.
  */
 import type { DataPanel, SavedRecordDto } from "../../define-app.js";
 import { BRAND_NAMES, isExpired } from "./cards.js";
-import { invNo, who } from "./render.js";
+import { accountName, invNo, who } from "./render.js";
 import type { Rec, StripeState } from "./state.js";
 import { byId, money, newestFirst } from "./util.js";
 
@@ -101,12 +101,23 @@ export const stripeData: DataPanel<StripeState> = {
         tone: p.status === "pending" || p.status === "in_transit" ? "warn" : p.status === "failed" ? "error" : p.status === "canceled" ? "muted" : undefined,
       }));
 
+    const transfers: SavedRecordDto[] = newestFirst(st.transfers ?? [])
+      .slice(0, 100)
+      .map((t) => ({
+        id: t.id,
+        primary: money(t.amount, t.currency),
+        secondary: `To ${accountName(byId(st.accounts ?? [], t.destination), t.destination)}`,
+        meta: t.reversed ? "Reversed" : t.amount_reversed ? `Reversed ${money(t.amount_reversed, t.currency)}` : "Sent",
+        tone: t.reversed || t.amount_reversed ? "muted" : undefined,
+      }));
+
     return [
       { id: "customers", label: "Customers", records: customers },
       { id: "invoices", label: "Invoices", records: invoices },
       { id: "cards", label: "Saved cards", records: cards },
       { id: "payments", label: "Payments", records: payments },
       { id: "payouts", label: "Payouts", records: payouts },
+      ...(transfers.length ? [{ id: "transfers", label: "Transfers", records: transfers }] : []),
     ];
   },
 };

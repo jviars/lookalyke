@@ -1,6 +1,6 @@
 /**
  * Stripe: customers, saved cards, payment and setup intents, charges and refunds, products and prices, invoices,
- * subscriptions, Checkout, balance and payouts, webhook endpoints and events, in the shapes the real API answers with.
+ * subscriptions, Checkout, balance and payouts, Connect transfers, webhook endpoints and events, in the shapes the real API answers with.
  * Use the official `stripe` package with the sandbox's key (see `notes` for how to point it here).
  *
  *   state.ts       what is kept for a sandbox          util.ts      ids, errors, parameters, lists, expand, search
@@ -9,6 +9,7 @@
  *   payments.ts    payment intents, charges, refunds   invoices.ts  invoices and invoice items
  *   subs.ts        subscriptions                       checkout.ts  Checkout sessions    hosted.ts   the pages they link to
  *   money.ts       balance and payouts                 hooks.ts     events, webhook endpoints, signing
+ *   transfers.ts   Connect: connected accounts, transfers to them, reversals
  *   seed.ts        busy-spring-week, card-trouble      triggers.ts, data.ts, describe.ts   what the dashboard shows
  */
 import crypto from "node:crypto";
@@ -26,6 +27,7 @@ import { mountMethodRoutes } from "./methods.js";
 import { mountInvoiceRoutes } from "./invoices.js";
 import { mountMoneyRoutes, settlePayouts } from "./money.js";
 import { mountPaymentRoutes } from "./payments.js";
+import { mountTransferRoutes } from "./transfers.js";
 import { mountWebhookRoutes, signStripe, STRIPE_EVENTS } from "./hooks.js";
 import { errorResponse } from "./routes.js";
 import { boot, defaultSettings, freshState, type StripeState } from "./state.js";
@@ -104,7 +106,8 @@ export default defineApp<StripeState>({
     "The API version is the one stripe-node sends (default 2026-11-18.endive); a Stripe-Version older than 2025-03-31 gets the fields that later versions dropped (invoice.payment_intent, invoice.paid, subscription.current_period_end, ...), and canceling an uncaptured payment marks its charge refunded and sends charge.refunded only for those older versions. payment_method_types on payment and setup intents answers 400 payment_method_types_no_longer_supported from 2026-09-30 on. Events are written in the account's version (the newest), whatever Stripe-Version the request that caused them named; a webhook endpoint made with its own api_version gets them written in that version.",
     "Lists and search: starting_after and ending_before cannot be used together, expand[] goes at most four levels deep, and search takes metadata[\"key\"]:\"value\" or metadata['key']:'value' with AND, OR and NULL in any letter case. Search matches a whole value (or part of one with ~); Stripe's word-by-word matching is not copied.",
     "The hosted invoice page (hosted_invoice_url, with its PDF), the receipt page (receipt_url) and Checkout (checkout.session url) are Lookalyke's own pages, plainly labelled \"fake Stripe\"; they take a test card number. Checkout works for payment, setup and subscription modes; embedded Checkout and payment links do not.",
-    "Not covered: Connect, tax, coupons and discounts, shipping, disputes, Radar, 3D Secure (a payment never stops at requires_action: 4000000000003220, 4000002500003155 and the other 3D Secure cards go straight through), bank debits, wallets and other non-card payment methods, test clocks, credit notes, quotes, files and upcoming-invoice previews. A misspelled or made-up top-level parameter is refused as on Stripe (400 parameter_unknown); names inside an object (card[...], metadata[...]) are not checked.",
+    "Connect: connected accounts (POST /v1/accounts, Standard, Express or Custom) are ready the moment they are made, with no onboarding to finish: every capability asked for is active at once, and an account link (POST /v1/account_links) goes straight to its return_url. Transfers (POST /v1/transfers) need a destination with the transfers capability; one with a source_transaction may use that charge's captured money (less refunds and earlier transfers from it) before it is available, and one without needs that much in the available balance. Reversals (POST /v1/transfers/:id/reversals) take some or all of a transfer back. Events: transfer.created, transfer.updated, transfer.reversed, account.updated. What a connected account does with the money (its own balance, payouts, charges made on it with Stripe-Account) is not kept, and Accounts v2 (/v2/core/accounts) is not covered.",
+    "Not covered: other Connect flows (destination charges, application fees, Stripe-Account requests), tax, coupons and discounts, shipping, disputes, Radar, 3D Secure (a payment never stops at requires_action: 4000000000003220, 4000002500003155 and the other 3D Secure cards go straight through), bank debits, wallets and other non-card payment methods, test clocks, credit notes, quotes, files and upcoming-invoice previews. A misspelled or made-up top-level parameter is refused as on Stripe (400 parameter_unknown); names inside an object (card[...], metadata[...]) are not checked.",
   ],
 
   // The hosted invoice, receipt and Checkout pages carry no key. Their address names the sandbox: /i/<sandbox>/<token>.
@@ -197,6 +200,7 @@ export default defineApp<StripeState>({
     mountInvoiceRoutes(app);
     mountCatalogRoutes(app);
     mountMoneyRoutes(app);
+    mountTransferRoutes(app);
     mountSubscriptionRoutes(app);
     mountCheckoutRoutes(app);
     mountWebhookRoutes(app);

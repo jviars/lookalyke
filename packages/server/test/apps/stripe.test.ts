@@ -877,6 +877,88 @@ describe("Stripe: payouts and balance", () => {
   });
 });
 
+describe("Stripe: Connect transfers", () => {
+  const company = () => stripe.accounts.create({ type: "express", country: "US", email: "crew@example.com", business_profile: { name: "Ridge Lawn Co" }, capabilities: { transfers: { requested: true } } });
+  const heldAndCaptured = async (amount: number) => {
+    const c = await stripe.customers.create({ name: "Pat Homeowner" });
+    const pi = await stripe.paymentIntents.create({ amount, currency: "usd", customer: c.id, capture_method: "manual", payment_method: "pm_card_visa", confirm: true, automatic_payment_methods: NEVER });
+    return stripe.paymentIntents.capture(pi.id);
+  };
+
+  it("makes connected accounts that are ready at once, and finds, updates, lists and deletes them", async () => {
+    const acct = await company();
+    expect(acct.id).toMatch(/^acct_1/);
+    expect(acct).toMatchObject({ object: "account", type: "express", email: "crew@example.com", charges_enabled: true, payouts_enabled: true, details_submitted: true, capabilities: { transfers: "active" }, business_profile: { name: "Ridge Lawn Co" }, controller: { type: "application", stripe_dashboard: { type: "express" } } });
+    expect(await stripe.accounts.retrieve(acct.id)).toMatchObject({ id: acct.id, type: "express" });
+    const updated = await stripe.accounts.update(acct.id, { metadata: { provider_id: "p1" } });
+    expect(updated.metadata).toEqual({ provider_id: "p1" });
+    expect((await stripe.accounts.list()).data.map((a) => a.id)).toEqual([acct.id]);
+    const standard = await stripe.accounts.create({ type: "standard", email: "owner@example.com" });
+    expect(standard.capabilities).toMatchObject({ transfers: "active", card_payments: "active" });
+    await expect(stripe.accounts.create({ type: "express", country: "US" })).rejects.toMatchObject({ statusCode: 400, param: "capabilities" });
+    const link = await stripe.accountLinks.create({ account: acct.id, type: "account_onboarding", refresh_url: "https://app.example.com/refresh", return_url: "https://app.example.com/done" });
+    expect(link).toMatchObject({ object: "account_link", url: "https://app.example.com/done" });
+    expect(await stripe.accounts.del(standard.id)).toEqual(expect.objectContaining({ id: standard.id, deleted: true }));
+    await expect(stripe.accounts.retrieve(standard.id)).rejects.toMatchObject({ statusCode: 404, code: "resource_missing" });
+    expect(sentences()).toContain("Made an Express connected account, Ridge Lawn Co");
+  });
+
+  it("sends a captured charge's money to a connected account once per idempotency key, and reverses part then all of it", async () => {
+    const rx = await receiver();
+    await stripe.webhookEndpoints.create({ url: `${rx.url}/hook`, enabled_events: ["transfer.created", "transfer.reversed"] });
+    const acct = await company();
+    const paid = await heldAndCaptured(6100);
+    const charge = paid.latest_charge as string;
+    const tr = await stripe.transfers.create({ amount: 5490, currency: "usd", destination: acct.id, source_transaction: charge, metadata: { payment_id: "pay_1" } }, { idempotencyKey: "payout-pay_1" });
+    expect(tr.id).toMatch(/^tr_1/);
+    expect(tr).toMatchObject({ object: "transfer", amount: 5490, amount_reversed: 0, reversed: false, destination: acct.id, source_transaction: charge, currency: "usd", livemode: false, metadata: { payment_id: "pay_1" }, reversals: { object: "list", data: [], total_count: 0 } });
+    const again = await stripe.transfers.create({ amount: 5490, currency: "usd", destination: acct.id, source_transaction: charge, metadata: { payment_id: "pay_1" } }, { idempotencyKey: "payout-pay_1" });
+    expect(again.id).toBe(tr.id);
+    expect((await stripe.transfers.list({ destination: acct.id })).data).toHaveLength(1);
+    const txn = await stripe.balanceTransactions.retrieve(tr.balance_transaction as string);
+    expect(txn).toMatchObject({ type: "transfer", amount: -5490, source: tr.id });
+    // only what is left on the charge can be sent from it
+    await expect(stripe.transfers.create({ amount: 700, currency: "usd", destination: acct.id, source_transaction: charge })).rejects.toMatchObject({ statusCode: 400, code: "balance_insufficient" });
+
+    const part = await stripe.transfers.createReversal(tr.id, { amount: 1800, metadata: { reason: "refund" } });
+    expect(part.id).toMatch(/^trr_1/);
+    expect(part).toMatchObject({ object: "transfer_reversal", amount: 1800, transfer: tr.id, currency: "usd" });
+    expect(await stripe.transfers.retrieve(tr.id)).toMatchObject({ amount_reversed: 1800, reversed: false, reversals: { total_count: 1 } });
+    await expect(stripe.transfers.createReversal(tr.id, { amount: 5000 })).rejects.toMatchObject({ statusCode: 400, param: "amount" });
+    const rest = await stripe.transfers.createReversal(tr.id);
+    expect(rest.amount).toBe(3690);
+    expect(await stripe.transfers.retrieve(tr.id)).toMatchObject({ amount_reversed: 5490, reversed: true });
+    expect((await stripe.transfers.listReversals(tr.id)).data.map((r) => r.amount).sort()).toEqual([1800, 3690]);
+    expect(await stripe.transfers.retrieveReversal(tr.id, part.id)).toMatchObject({ id: part.id, metadata: { reason: "refund" } });
+    await expect(stripe.transfers.createReversal(tr.id)).rejects.toMatchObject({ statusCode: 400, code: "transfer_already_reversed" });
+    const types = (await heard(rx, "transfer.created", "transfer.reversed")).map((e) => e.type);
+    expect(types.filter((t) => t === "transfer.created")).toHaveLength(1);
+    expect(sentences()).toContain("Sent $54.90 to Ridge Lawn Co from charge " + charge);
+    await settle();
+    await rx.close();
+  });
+
+  it("refuses a transfer the way Stripe does: unknown destination, no transfers capability, uncaptured charge, not enough balance", async () => {
+    const acct = await company();
+    await expect(stripe.transfers.create({ amount: 100, currency: "usd", destination: "acct_1Nobody" })).rejects.toMatchObject({ statusCode: 400, code: "resource_missing", param: "destination" });
+    const noCap = await stripe.accounts.create({ type: "custom", country: "US", capabilities: { card_payments: { requested: true } } });
+    await expect(stripe.transfers.create({ amount: 100, currency: "usd", destination: noCap.id })).rejects.toMatchObject({ statusCode: 400, code: "insufficient_capabilities_for_transfer" });
+    const hold = await stripe.paymentIntents.create({ amount: 4500, currency: "usd", capture_method: "manual", payment_method: "pm_card_visa", confirm: true, automatic_payment_methods: NEVER });
+    await expect(stripe.transfers.create({ amount: 4000, currency: "usd", destination: acct.id, source_transaction: hold.latest_charge as string })).rejects.toMatchObject({ statusCode: 400, param: "source_transaction" });
+    await expect(stripe.transfers.create({ amount: 4000, currency: "usd", destination: acct.id })).rejects.toMatchObject({ statusCode: 400, code: "balance_insufficient" });
+    await heldAndCaptured(10000);
+    const fromBalance = await stripe.transfers.create({ amount: 4000, currency: "usd", destination: acct.id, transfer_group: "week-1" });
+    expect(fromBalance).toMatchObject({ source_transaction: null, transfer_group: "week-1" });
+  });
+
+  it("calls a manual-capture payment a hold in Activity", async () => {
+    const c = await stripe.customers.create({ name: "Pat Homeowner" });
+    await stripe.paymentIntents.create({ amount: 6100, currency: "usd", customer: c.id, capture_method: "manual", payment_method: "pm_card_visa", confirm: true, automatic_payment_methods: NEVER });
+    expect(sentences()).toContain("Put a $61.00 hold on card ending 4242 for Pat Homeowner, to capture later");
+    expect(rows().find((r) => r.sentence.startsWith("Put a $61.00 hold"))?.title).toBe("Hold $61.00");
+  });
+});
+
 describe("Stripe: webhooks and events", () => {
   it("an endpoint gets its own secret once, and events are signed with it", async () => {
     const rx = await receiver();

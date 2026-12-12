@@ -25,7 +25,15 @@ const TABLES: Array<[prefix: string, table: Table]> = [
   ["evt_", (s) => s.events],
   ["we_", (s) => s.endpoints],
   ["cs_", (s) => s.checkoutSessions],
+  ["acct_", (s) => s.accounts],
+  ["trr_", (s) => s.transferReversals],
+  ["tr_", (s) => s.transfers],
 ];
+
+/** What a connected account is called in a sentence: its business name, its email, or its id. */
+export function accountName(acct: Rec | undefined, id: unknown = acct?.id): string {
+  return acct?.business_profile?.name || acct?.email || String(id ?? "a connected account");
+}
 
 /** The record an id names, whatever kind it is. */
 export function lookup(st: StripeState, id: string): Rec | undefined {
